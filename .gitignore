@@ -1,0 +1,21 @@
+# Git Ignore для проекта Яндекс Игры
+
+# Системные файлы
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Редакторы и IDE
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Сборка и зависимости (если появятся в будущем)
+node_modules/
+dist/
+build/
+*.log
+
+# Временные файлы браузера
+.cache/
