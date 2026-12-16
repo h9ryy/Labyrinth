@@ -96,12 +96,19 @@ let currentDoors = [];
 let currentSpikes = [];
 let currentStatues = [];
 let currentTeleports = [];
-let currentShadows = [];
+let currentOrbs = []; // Сферы Тени (подбираемый бонус невидимости), не более 1 на уровень
 let currentPlates = [];
 let currentBarriers = [];
 let levelFogOfWar = false;
 let teleportCooldown = 0;
-let playerInShadow = false;
+
+// --- ЩИТ И СФЕРА ТЕНИ ---
+const ORB_INVIS_TIME = 3.5;       // длительность невидимости от Сферы Тени, сек
+const SHIELD_GRACE_TIME = 2.0;    // неуязвимость после поломки щита, сек
+const SHIELD_FROM_LEVEL_INDEX = 50; // щит есть на уровнях 51–100 (индекс с 0), либо по флагу shield в данных уровня
+let shieldActive = false;         // щит цел и ждёт удара
+let shieldEnabled = false;        // на этом уровне вообще есть щит
+let shieldGrace = 0;              // оставшиеся секунды неуязвимости после поломки щита
 let mechanicTime = 0;
 let particles = [];
 
@@ -117,6 +124,7 @@ let guards = [];
 // --- НЕВИДИМОСТЬ ---
 let playerInvisible = false;
 let invisibilityTimer = 0;
+let invisibilityMax = 5.0; // полная длительность текущей невидимости (для шкалы)
 
 // --- СОСТОЯНИЕ ПОИМКИ ---
 let caughtModalShown = false;
@@ -263,7 +271,7 @@ function setupLevel(index) {
         color: tp.color || 'cyan'
     }));
 
-    currentShadows = (levelData.shadows || []).map(sh => ({ x: sh.x, y: sh.y }));
+    currentOrbs = (levelData.shadows || []).slice(0, 1).map(o => ({ x: o.x, y: o.y, collected: false }));
 
     currentPlates = (levelData.plates || []).map(pl => ({
         x: pl.x,
@@ -281,7 +289,9 @@ function setupLevel(index) {
 
     levelFogOfWar = Boolean(levelData.fogOfWar);
     teleportCooldown = 0;
-    playerInShadow = false;
+    shieldEnabled = typeof levelData.shield === 'boolean' ? levelData.shield : currentLevelIndex >= SHIELD_FROM_LEVEL_INDEX;
+    shieldActive = shieldEnabled;
+    shieldGrace = 0;
     mechanicTime = 0;
 
     // Поиск координат портала в текущей карте
@@ -327,6 +337,7 @@ function setupLevel(index) {
     // Сброс состояния невидимости и поимки
     playerInvisible = false;
     invisibilityTimer = 0;
+    invisibilityMax = 5.0;
     caughtModalShown = false;
     rewardUsedThisLevel = false;
     wasCaughtThisLevel = false;
@@ -644,8 +655,23 @@ if (levelsModal) {
 // ОХРАННИКИ — ПОИМКА И НЕВИДИМОСТЬ
 // =======================================================
 
+// Ломает щит: игрок не пойман, но получает короткую неуязвимость
+function breakShield() {
+    shieldActive = false;
+    shieldGrace = SHIELD_GRACE_TIME;
+    spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, '#fbbf24', 26);
+    spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, '#7dd3fc', 16);
+    if (window.sounds) window.sounds.playShieldBreakSound();
+}
+
+// Возвращает true, если игрок действительно пойман (показана модалка)
 function onPlayerCaught() {
-    if (caughtModalShown || playerInvisible || isGamePaused) return;
+    if (caughtModalShown || playerInvisible || isGamePaused) return false;
+    if (shieldGrace > 0) return false;
+    if (shieldActive) {
+        breakShield();
+        return false;
+    }
     caughtModalShown = true;
     wasCaughtThisLevel = true;
     isGamePaused = true;
@@ -669,12 +695,14 @@ function onPlayerCaught() {
     }
 
     if (caughtModal) caughtModal.style.display = 'flex';
+    return true;
 }
 
 function grantInvisibilityReward() {
     rewardUsedThisLevel = true;
     playerInvisible = true;
     invisibilityTimer = 5.0;
+    invisibilityMax = 5.0;
     caughtModalShown = false;
     if (caughtModal) caughtModal.style.display = 'none';
 }
@@ -931,9 +959,21 @@ function update(dt) {
     mechanicTime += dt;
     if (teleportCooldown > 0) teleportCooldown -= dt;
 
-    const pxCell = Math.floor(player.x);
-    const pyCell = Math.floor(player.y);
-    playerInShadow = currentShadows.some(s => s.x === pxCell && s.y === pyCell);
+    if (shieldGrace > 0) shieldGrace = Math.max(0, shieldGrace - dt);
+
+    // --- Подбор Сферы Тени: невидимость на 3.5 сек ---
+    for (const orb of currentOrbs) {
+        if (!orb.collected && Math.hypot(player.x - (orb.x + 0.5), player.y - (orb.y + 0.5)) < 0.6) {
+            orb.collected = true;
+            if (ORB_INVIS_TIME > invisibilityTimer) {
+                invisibilityTimer = ORB_INVIS_TIME;
+                invisibilityMax = ORB_INVIS_TIME;
+            }
+            playerInvisible = true;
+            spawnSparkles((orb.x + 0.5) * CELL_SIZE, (orb.y + 0.5) * CELL_SIZE, '#a78bfa', 26);
+            if (window.sounds) window.sounds.playOrbSound();
+        }
+    }
 
     if (playerInvisible) {
         invisibilityTimer -= dt;
@@ -948,8 +988,7 @@ function update(dt) {
         for (const spike of currentSpikes) {
             if (getSpikeState(spike, mechanicTime) === 'active') {
                 if (Math.abs(player.x - (spike.x + 0.5)) < 0.36 && Math.abs(player.y - (spike.y + 0.5)) < 0.36) {
-                    onPlayerCaught();
-                    return;
+                    if (onPlayerCaught()) return;
                 }
             }
         }
@@ -1016,7 +1055,7 @@ function update(dt) {
         }
         if (statue.alertFlash > 0) statue.alertFlash -= dt * 3;
 
-        if (!playerInvisible && !playerInShadow) {
+        if (!playerInvisible) {
             const pdx = player.x - statue.x;
             const pdy = player.y - statue.y;
             const forwardX = Math.cos(statue.angle);
@@ -1072,7 +1111,7 @@ function update(dt) {
         if (guard.alertFlash > 0) guard.alertFlash -= dt * 3;
 
         // --- Проверка обнаружения игрока ---
-        if (!playerInvisible && !playerInShadow) {
+        if (!playerInvisible) {
             const pdx = player.x - guard.x;
             const pdy = player.y - guard.y;
             const pdist = Math.hypot(pdx, pdy);
@@ -1279,10 +1318,6 @@ function drawPortal(px, py, active, angle) {
         }
         ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
     } else {
         ctx.fillStyle = '#94a3b8';
         ctx.font = '20px sans-serif';
@@ -1293,10 +1328,6 @@ function drawPortal(px, py, active, angle) {
 
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 }
 
 function drawGem(px, py, gem) {
@@ -1344,10 +1375,6 @@ function drawGem(px, py, gem) {
 
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 }
 
 function drawKey(px, py, keyObj) {
@@ -1397,10 +1424,6 @@ function drawKey(px, py, keyObj) {
 
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 }
 
 function drawDoor(door, timeNow) {
@@ -1415,10 +1438,6 @@ function drawDoor(door, timeNow) {
         ctx.fillRect(px + 6, py + CELL_SIZE / 2 - 4, CELL_SIZE - 12, 8);
         ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
         return;
     }
 
@@ -1466,10 +1485,6 @@ function drawDoor(door, timeNow) {
 
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 }
 
 function drawPlayer(px, py, bounce) {
@@ -1487,17 +1502,13 @@ function drawPlayer(px, py, bounce) {
     ctx.fill();
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
-
     // 2. Режим невидимости (призрачное мерцание) или укрытие в тени
     if (isGhost) {
         const pulse = 0.35 + Math.abs(Math.sin(performance.now() * 0.005)) * 0.25;
         ctx.globalAlpha = pulse;
-    } else if (playerInShadow) {
-        ctx.globalAlpha = 0.48;
+    } else if (shieldGrace > 0) {
+        // Неуязвимость после поломки щита: частое мигание
+        ctx.globalAlpha = 0.45 + Math.abs(Math.sin(performance.now() * 0.02)) * 0.4;
     }
 
     // 3. Поворот воина в сторону движения
@@ -1572,11 +1583,6 @@ function drawPlayer(px, py, bounce) {
     ctx.stroke();
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
-
     // 7. СТАЛЬНОЙ МЕЧ (в правой руке)
     ctx.save();
     ctx.translate(3, 13);
@@ -1611,11 +1617,6 @@ function drawPlayer(px, py, bounce) {
     ctx.fillStyle = isGhost ? '#bae6fd' : '#f59e0b';
     ctx.fill();
     ctx.restore();
-
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 
     // 8. РЫЦАРСКИЙ ШЛЕМ (как на фото)
     // Металлический купол шлема с полированным градиентом
@@ -1696,17 +1697,7 @@ function drawPlayer(px, py, bounce) {
     ctx.stroke();
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
-
     ctx.restore();
-
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 
     // 11. Таймер невидимости над героем
     if (isGhost && invisibilityTimer > 0) {
@@ -1721,10 +1712,6 @@ function drawPlayer(px, py, bounce) {
         ctx.fillText(`👁 ${Math.ceil(invisibilityTimer)}с`, px, py - b - 20);
         ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
     }
 }
 
@@ -1760,11 +1747,6 @@ function drawGuard(guard, timeNow) {
     ctx.stroke();
 
     ctx.restore();
-
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 
     // --- 2. Тело и экипировка тёмного надзирателя ---
     ctx.save();
@@ -1825,11 +1807,6 @@ function drawGuard(guard, timeNow) {
     ctx.stroke();
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
-
     // ТЁМНАЯ СЕКИРА НАДЗИРАТЕЛЯ (в правой руке)
     ctx.save();
     ctx.translate(2, 13);
@@ -1849,11 +1826,6 @@ function drawGuard(guard, timeNow) {
     ctx.lineWidth = 1.5;
     ctx.stroke();
     ctx.restore();
-
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 
     // ТЁМНЫЙ ШЛЕМ НАДЗИРАТЕЛЯ
     const gHelmGrad = ctx.createRadialGradient(-3, -2, 2, 0, 0, 12);
@@ -1915,18 +1887,10 @@ function drawGuard(guard, timeNow) {
         ctx.fillText('❗', 0, -22);
         ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
     }
 
     ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
 }
 
 // --- Отрисовка новых механик ---
@@ -1988,26 +1952,59 @@ function drawSpikeTile(spike, time) {
     ctx.restore();
 }
 
-function drawShadowPool(sh, timeNow) {
-    const cx = (sh.x + 0.5) * CELL_SIZE;
-    const cy = (sh.y + 0.5) * CELL_SIZE;
-    const pulse = Math.sin(timeNow * 2.5 + sh.x + sh.y) * 2;
+function drawShadowOrb(orb, timeNow) {
+    if (orb.collected) return;
+    const cx = (orb.x + 0.5) * CELL_SIZE;
+    const cy = (orb.y + 0.5) * CELL_SIZE;
+    const bob = Math.sin(timeNow * 2.4 + orb.x * 1.3) * 3;
+    const pulse = 0.5 + 0.5 * Math.sin(timeNow * 3.2);
 
     ctx.save();
-    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, CELL_SIZE * 0.56);
-    grad.addColorStop(0, 'rgba(15, 7, 32, 0.92)');
-    grad.addColorStop(0.65, 'rgba(46, 16, 101, 0.65)');
-    grad.addColorStop(1, 'rgba(15, 7, 32, 0)');
-    ctx.fillStyle = grad;
+
+    // Свечение на полу (хорошо заметно даже в тёмных залах)
+    const halo = ctx.createRadialGradient(cx, cy, 2, cx, cy, CELL_SIZE * 0.8);
+    halo.addColorStop(0, `rgba(167, 139, 250, ${0.42 + pulse * 0.2})`);
+    halo.addColorStop(1, 'rgba(167, 139, 250, 0)');
+    ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(cx, cy, CELL_SIZE * 0.56 + pulse * 0.4, 0, Math.PI * 2);
+    ctx.arc(cx, cy, CELL_SIZE * 0.8, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(167, 139, 250, 0.25)';
-    ctx.lineWidth = 1.2;
+    // Тень сферы на полу
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
     ctx.beginPath();
-    ctx.arc(cx, cy, CELL_SIZE * 0.34, timeNow, timeNow + Math.PI * 1.2);
+    ctx.ellipse(cx, cy + 12, 9 - bob * 0.2, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Вращающееся кольцо вокруг сферы
+    ctx.strokeStyle = `rgba(221, 214, 254, ${0.55 + pulse * 0.3})`;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + bob, 17, 6.5, timeNow * 1.4, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Сама сфера
+    const sg = ctx.createRadialGradient(cx - 4, cy + bob - 5, 1.5, cx, cy + bob, 12);
+    sg.addColorStop(0, '#f5f3ff');
+    sg.addColorStop(0.45, '#a78bfa');
+    sg.addColorStop(1, '#4c1d95');
+    ctx.shadowColor = '#8b5cf6';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.arc(cx, cy + bob, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Искры, летающие вокруг
+    ctx.fillStyle = '#ede9fe';
+    for (let i = 0; i < 3; i++) {
+        const ang = timeNow * 1.8 + i * (Math.PI * 2 / 3);
+        ctx.globalAlpha = 0.5 + 0.5 * Math.sin(timeNow * 5 + i);
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(ang) * 20, cy + bob + Math.sin(ang) * 9, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+    }
     ctx.restore();
 }
 
@@ -2046,59 +2043,129 @@ function drawTeleportRune(pos, color, timeNow) {
     ctx.restore();
 }
 
+// Цвет пары «плита ↔ барьер» определяется id плиты, чтобы связь читалась с первого взгляда
+const PLATE_COLORS = [
+    { main: '#34d399', glow: '#10b981', dark: '#064e3b' },
+    { main: '#e879f9', glow: '#c026d3', dark: '#4a044e' },
+    { main: '#fb923c', glow: '#ea580c', dark: '#7c2d12' },
+    { main: '#a3e635', glow: '#65a30d', dark: '#365314' }
+];
+
+function getPlateColor(id) {
+    return PLATE_COLORS[(((id || 1) - 1) % PLATE_COLORS.length + PLATE_COLORS.length) % PLATE_COLORS.length];
+}
+
 function drawPlate(plate, timeNow) {
     const cx = (plate.x + 0.5) * CELL_SIZE;
     const cy = (plate.y + 0.5) * CELL_SIZE;
+    const col = getPlateColor(plate.id);
     const size = plate.pressed ? 24 : 28;
-    const color = plate.pressed ? '#10b981' : '#34d399';
 
     ctx.save();
     ctx.fillStyle = '#1e293b';
     ctx.fillRect(cx - 17, cy - 17, 34, 34);
-    ctx.strokeStyle = color;
+
+    ctx.strokeStyle = col.main;
     ctx.lineWidth = plate.pressed ? 1.5 : 2.5;
+    ctx.globalAlpha = plate.pressed ? 0.55 : 1;
     ctx.strokeRect(cx - size / 2, cy - size / 2, size, size);
 
-    ctx.fillStyle = plate.pressed ? 'rgba(16, 185, 129, 0.35)' : 'rgba(52, 211, 153, 0.22)';
+    ctx.fillStyle = col.main;
+    ctx.globalAlpha = plate.pressed ? 0.14 : 0.24;
     ctx.fillRect(cx - size / 2 + 2, cy - size / 2 + 2, size - 4, size - 4);
 
+    // Рисунок-руна в цвет барьера: ромб с точкой (у нажатой плиты — тусклый)
+    ctx.globalAlpha = plate.pressed ? 0.35 : 0.8;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx + 8, cy);
+    ctx.lineTo(cx, cy + 8);
+    ctx.lineTo(cx - 8, cy);
+    ctx.closePath();
+    ctx.stroke();
+
     if (!plate.pressed) {
-        const alpha = 0.5 + Math.sin(timeNow * 4) * 0.3;
-        ctx.fillStyle = `rgba(52, 211, 153, ${alpha})`;
+        ctx.globalAlpha = 0.55 + Math.sin(timeNow * 4) * 0.35;
+        ctx.shadowColor = col.glow;
+        ctx.shadowBlur = 10;
         ctx.beginPath();
-        ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
         ctx.fill();
     }
     ctx.restore();
 }
 
+// Ориентация барьера: решётка всегда лежит поперёк прохода (от стены до стены)
+function getBarrierAxis(bar) {
+    if (bar.axis) return bar.axis;
+    const m = window.LEVELS[currentLevelIndex].map;
+    const wall = (x, y) => y < 0 || y >= m.length || x < 0 || x >= m[0].length || m[y][x] === 1 || m[y][x] === 3;
+    const wallsLR = wall(bar.x - 1, bar.y) && wall(bar.x + 1, bar.y);
+    const wallsUD = wall(bar.x, bar.y - 1) && wall(bar.x, bar.y + 1);
+    // 'h' — решётка тянется по горизонтали (проход идёт вертикально), 'v' — по вертикали
+    bar.axis = (wallsLR && !wallsUD) ? 'h' : 'v';
+    return bar.axis;
+}
+
 function drawBarrier(bar, timeNow) {
-    if (bar.opened) return;
-    const px = bar.x * CELL_SIZE;
-    const py = bar.y * CELL_SIZE;
+    const col = getPlateColor(bar.plateId);
+    const half = CELL_SIZE / 2 - 2;
+    const depth = 9;
     const pulse = 0.65 + Math.sin(timeNow * 6) * 0.25;
 
     ctx.save();
-    ctx.strokeStyle = `rgba(34, 211, 238, ${pulse})`;
-    ctx.lineWidth = 4;
-    ctx.shadowColor = '#22d3ee';
-    ctx.shadowBlur = 12;
+    ctx.translate((bar.x + 0.5) * CELL_SIZE, (bar.y + 0.5) * CELL_SIZE);
+    if (getBarrierAxis(bar) === 'v') ctx.rotate(Math.PI / 2);
 
-    // Вертикальный или горизонтальный луч по центру клетки
-    ctx.beginPath();
-    ctx.moveTo(px + CELL_SIZE / 2, py + 4);
-    ctx.lineTo(px + CELL_SIZE / 2, py + CELL_SIZE - 4);
-    ctx.stroke();
+    // Излучатели у стен — остаются на месте и после открытия, чтобы помнить, где был барьер
+    ctx.globalAlpha = bar.opened ? 0.35 : 1;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-half, -depth - 2, 9, depth * 2 + 4);
+    ctx.fillRect(half - 9, -depth - 2, 9, depth * 2 + 4);
+    ctx.fillStyle = col.main;
+    ctx.shadowColor = col.glow;
+    ctx.shadowBlur = bar.opened ? 0 : 10;
+    ctx.fillRect(-half + 3, -4, 3, 8);
+    ctx.fillRect(half - 6, -4, 3, 8);
+    ctx.shadowBlur = 0;
 
-    ctx.beginPath();
-    ctx.moveTo(px + 4, py + CELL_SIZE / 2);
-    ctx.lineTo(px + CELL_SIZE - 4, py + CELL_SIZE / 2);
-    ctx.stroke();
+    if (!bar.opened) {
+        // Энергетическое поле между излучателями
+        const x0 = -half + 9;
+        const x1 = half - 9;
+        ctx.globalAlpha = 0.16 + pulse * 0.1;
+        ctx.fillStyle = col.main;
+        ctx.fillRect(x0, -depth, x1 - x0, depth * 2);
 
-    ctx.fillStyle = '#cffafe';
-    ctx.beginPath();
-    ctx.arc(px + CELL_SIZE / 2, py + CELL_SIZE / 2, 5, 0, Math.PI * 2);
-    ctx.fill();
+        // Решётка: поперечные энергетические прутья
+        ctx.globalAlpha = pulse;
+        ctx.strokeStyle = col.main;
+        ctx.shadowColor = col.glow;
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 2.5;
+        const bars = 6;
+        for (let i = 0; i <= bars; i++) {
+            const bx = x0 + ((x1 - x0) / bars) * i;
+            ctx.beginPath();
+            ctx.moveTo(bx, -depth);
+            ctx.lineTo(bx, depth);
+            ctx.stroke();
+        }
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x0, -depth);
+        ctx.lineTo(x1, -depth);
+        ctx.moveTo(x0, depth);
+        ctx.lineTo(x1, depth);
+        ctx.stroke();
+
+        // Бегущий световой импульс
+        ctx.shadowBlur = 0;
+        const sweep = x0 + ((timeNow * 0.9) % 1) * (x1 - x0);
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(sweep - 1.5, -depth, 3, depth * 2);
+    }
     ctx.restore();
 }
 
@@ -2213,6 +2280,75 @@ function drawFogOfWar(torches, timeNow) {
     ctx.restore();
 }
 
+// Аура щита вокруг рыцаря
+function drawShieldAura(px, py, timeNow) {
+    if (!shieldActive && shieldGrace <= 0) return;
+    ctx.save();
+    ctx.translate(px, py);
+    if (shieldActive) {
+        const pulse = 0.5 + Math.sin(timeNow * 3) * 0.12;
+        ctx.strokeStyle = `rgba(251, 191, 36, ${pulse + 0.15})`;
+        ctx.fillStyle = `rgba(125, 211, 252, ${pulse * 0.16})`;
+        ctx.shadowColor = '#7dd3fc';
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 21, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.rotate(timeNow * 1.2);
+        ctx.setLineDash([6, 8]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 25, 0, Math.PI * 2);
+        ctx.stroke();
+    } else {
+        const k = shieldGrace / SHIELD_GRACE_TIME;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${0.35 + Math.abs(Math.sin(timeNow * 18)) * 0.4})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 21 + (1 - k) * 12, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+// Индикатор щита в левом нижнем углу
+function drawShieldHud() {
+    if (!shieldEnabled) return;
+    let label, color, border;
+    if (shieldGrace > 0) {
+        label = `🛡 Неуязвим ${shieldGrace.toFixed(1)}с`;
+        color = '#ffffff';
+        border = 'rgba(255, 255, 255, 0.7)';
+    } else if (shieldActive) {
+        label = '🛡 Щит';
+        color = '#fde68a';
+        border = 'rgba(251, 191, 36, 0.8)';
+    } else {
+        label = '🛡 Щит сломан';
+        color = '#64748b';
+        border = 'rgba(100, 116, 139, 0.5)';
+    }
+    ctx.save();
+    ctx.font = 'bold 13px sans-serif';
+    const w = ctx.measureText(label).width + 20;
+    const x = 12;
+    const y = H - 40;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, 28, 8);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + 10, y + 14);
+    ctx.restore();
+}
+
 function render() {
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2234,10 +2370,7 @@ function render() {
         }
     }
 
-    // 1.5. Тени-укрытия, шипы, телепорты, плиты
-    for (const sh of currentShadows) {
-        drawShadowPool(sh, timeNow);
-    }
+    // 1.5. Шипы, телепорты, плиты
     for (const sp of currentSpikes) {
         drawSpikeTile(sp, mechanicTime);
     }
@@ -2268,6 +2401,11 @@ function render() {
         if (!keyObj.collected) drawKey(keyObj.x * CELL_SIZE, keyObj.y * CELL_SIZE, keyObj);
     });
 
+    // 3.5. Сфера Тени
+    for (const orb of currentOrbs) {
+        drawShadowOrb(orb, timeNow);
+    }
+
     // 4. Стены и факелы
     for (let y = 0; y < curMap.length; y++) {
         for (let x = 0; x < curMap[y].length; x++) {
@@ -2290,6 +2428,7 @@ function render() {
 
     // 6. Игрок
     drawPlayer(player.x * CELL_SIZE, player.y * CELL_SIZE, player.bounce);
+    drawShieldAura(player.x * CELL_SIZE, player.y * CELL_SIZE, timeNow);
 
     // 7. Частицы
     for (const p of particles) {
@@ -2306,6 +2445,14 @@ function render() {
     // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
     if (levelFogOfWar) {
         drawFogOfWar(levelData.torches || [], timeNow);
+
+        // Сфера Тени светится сквозь туман, чтобы её можно было заметить заранее
+        if (currentOrbs.some(o => !o.collected)) {
+            ctx.save();
+            ctx.translate(W / 2 - camera.x, H / 2 - camera.y);
+            for (const orb of currentOrbs) drawShadowOrb(orb, timeNow);
+            ctx.restore();
+        }
     }
 
     // 8. Индикатор невидимости (UI поверх канваса)
@@ -2314,7 +2461,7 @@ function render() {
         const barH = 10;
         const barX = W / 2 - barW / 2;
         const barY = H - 36;
-        const fill = (invisibilityTimer / 5.0) * barW;
+        const fill = (invisibilityTimer / invisibilityMax) * barW;
 
         ctx.save();
         ctx.fillStyle = 'rgba(0,0,0,0.5)';
@@ -2340,11 +2487,10 @@ function render() {
         ctx.fill();
         ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
     }
-    }
+
+    // 8.5. Индикатор щита
+    drawShieldHud();
 
     // 9. Виртуальный джойстик на мобильных
     if (touchStart && touchCurrent) {
@@ -2368,10 +2514,6 @@ function render() {
         ctx.fill();
         ctx.restore();
 
-    // 7.5. Туман войны (экранный оверлей с вырезами света вокруг игрока и факелов)
-    if (levelFogOfWar) {
-        drawFogOfWar(levelData.torches || [], timeNow);
-    }
     }
 }
 
