@@ -104,6 +104,7 @@ let teleportCooldown = 0;
 
 // --- ЩИТ И СФЕРА ТЕНИ ---
 const ORB_INVIS_TIME = 3.5;       // длительность невидимости от Сферы Тени, сек
+const STATUE_BLIND_DIST = 0.6;    // «слепая зона» статуи вокруг пьедестала: клетку самой статуи можно пересекать без риска
 const SHIELD_GRACE_TIME = 2.0;    // неуязвимость после поломки щита, сек
 const SHIELD_FROM_LEVEL_INDEX = 50; // щит есть на уровнях 51–100 (индекс с 0), либо по флагу shield в данных уровня
 let shieldActive = false;         // щит цел и ждёт удара
@@ -1066,7 +1067,7 @@ function update(dt) {
             const lateralDist = Math.abs(pdx * perpX + pdy * perpY);
             const maxViewDist = statue.viewDist || 3.2;
 
-            if (forwardDist > 0 && forwardDist <= maxViewDist && lateralDist <= 0.42) {
+            if (forwardDist > STATUE_BLIND_DIST && forwardDist <= maxViewDist && lateralDist <= 0.42) {
                 if (hasLineOfSight(statue.x, statue.y, player.x, player.y)) {
                     statue.alertFlash = 1;
                     onPlayerCaught();
@@ -2181,14 +2182,15 @@ function drawStatue(statue, timeNow) {
     // 1. Красный конус обзора
     ctx.save();
     ctx.rotate(statue.angle);
-    const coneGrad = ctx.createRadialGradient(0, 0, 8, 0, 0, viewDistPx);
+    const blindPx = STATUE_BLIND_DIST * CELL_SIZE;
+    const coneGrad = ctx.createRadialGradient(0, 0, blindPx, 0, 0, viewDistPx);
     const flash = statue.alertFlash > 0 ? 0.55 : 0.26;
     coneGrad.addColorStop(0, `rgba(239, 68, 68, ${flash})`);
     coneGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
     ctx.fillStyle = coneGrad;
     ctx.beginPath();
-    ctx.moveTo(0, 0);
     ctx.arc(0, 0, viewDistPx, -halfAngle, halfAngle);
+    ctx.arc(0, 0, blindPx, halfAngle, -halfAngle, true);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
