@@ -101,12 +101,16 @@ let currentPlates = [];
 let currentBarriers = [];
 let levelFogOfWar = false;
 let teleportCooldown = 0;      // (устарело, не используется)
+let portalReveal = null;        // эффект открытия портала {t}
+let idleHint = { idle: 0, show: 0, sig: '' }; // стрелка-подсказка при долгом бездействии
 const TELEPORT_RECHARGE = 5;    // перезарядка пары телепортов после использования, сек
 
 // --- ЩИТ И СФЕРА ТЕНИ ---
 const ORB_INVIS_TIME = 3.5;       // длительность невидимости от Сферы Тени, сек
 const STATUE_BLIND_DIST = 0.6;    // «слепая зона» статуи вокруг пьедестала: клетку самой статуи можно пересекать без риска
 const SHIELD_GRACE_TIME = 2.0;    // неуязвимость после поломки щита, сек
+const FREE_SHIELD_LEVELS = 5;      // уровни 1–5: щит выдаётся бесплатно (мягкий старт)
+const HINT_ARROW_LEVELS = 10;      // ненавязчивая стрелка-подсказка только на уровнях 1–10
 const SHIELD_FROM_LEVEL_INDEX = 50; // щит есть на уровнях 51–100 (индекс с 0), либо по флагу shield в данных уровня
 let shieldActive = false;         // щит цел и ждёт удара
 let shieldEnabled = false;        // на этом уровне вообще есть щит
@@ -292,12 +296,14 @@ function setupLevel(index) {
 
     levelFogOfWar = Boolean(levelData.fogOfWar);
     teleportCooldown = 0;
-    shieldEnabled = typeof levelData.shield === 'boolean' ? levelData.shield : currentLevelIndex >= SHIELD_FROM_LEVEL_INDEX;
+    shieldEnabled = typeof levelData.shield === 'boolean' ? levelData.shield : (currentLevelIndex >= SHIELD_FROM_LEVEL_INDEX || currentLevelIndex < FREE_SHIELD_LEVELS);
     shieldActive = shieldEnabled;
     shieldGrace = 0;
     mechanicTime = 0;
 
     // Поиск координат портала в текущей карте
+    portalReveal = null;
+    idleHint = { idle: 0, show: 0, sig: '' };
     portal.active = false;
     portal.angle = 0;
     portal.x = 0;
@@ -953,8 +959,14 @@ function update(dt) {
     if (!isCollidingWithWall(player.x, ny, player.radius)) player.y = ny;
 
     // Плавная камера за игроком
-    const targetPx = player.x * CELL_SIZE;
-    const targetPy = player.y * CELL_SIZE;
+    let targetPx = player.x * CELL_SIZE;
+    let targetPy = player.y * CELL_SIZE;
+    if (portalReveal) {
+        // камера остаётся на игроке (без резких «заглядываний» в сторону портала); эффект рисуется на самом портале
+        portalReveal.t += dt;
+        if (portalReveal.t > 2.6) portalReveal = null;
+    }
+    updateIdleHint(dt);
     camera.x += (targetPx - camera.x) * (dt * 8);
     camera.y += (targetPy - camera.y) * (dt * 8);
 
@@ -1179,6 +1191,10 @@ function update(dt) {
                     portalHintEl.style.display = 'block';
                     if (window.sounds) window.sounds.playPortalOpenSound();
                     spawnSparkles(portal.x * CELL_SIZE, portal.y * CELL_SIZE, '#d946ef', 50);
+                    portalReveal = { t: 0 };
+                    if (levelHintTimer) { clearTimeout(levelHintTimer); levelHintTimer = null; }
+                    if (levelHintEl) levelHintEl.style.display = 'none';
+                    for (let a = 0; a < 3; a++) spawnSparkles(portal.x * CELL_SIZE, portal.y * CELL_SIZE, a === 1 ? '#fbbf24' : '#f0abfc', 30);
                 }
             }
         }
@@ -1277,6 +1293,126 @@ function drawTorch(x, y, time) {
     ctx.beginPath();
     ctx.arc(px, py + 1, 3, 0, Math.PI * 2);
     ctx.fill();
+}
+
+
+// --- Ненавязчивая подсказка: после долгого бездействия рядом с героем мягко появляется стрелка по маршруту ---
+function findObjectivePath() {
+    const map = window.LEVELS[currentLevelIndex].map, H = map.length, W = map[0].length;
+    const sx = Math.floor(player.x), sy = Math.floor(player.y);
+    const blocked = new Set();
+    currentDoors.forEach(d => { if (!d.opened) blocked.add(d.x + ',' + d.y); });
+    currentBarriers.forEach(b => { if (!b.opened) blocked.add(b.x + ',' + b.y); });
+    const prev = new Map([[sx + ',' + sy, null]]);
+    const q = [[sx, sy]];
+    const targets = new Map();
+    const addT = (x, y, pr) => { const k = Math.floor(x) + ',' + Math.floor(y); if (!targets.has(k)) targets.set(k, pr); };
+    const gemsLeft = currentGems.filter(g => !g.collected);
+    gemsLeft.forEach(g => addT(g.x, g.y, 1));
+    currentKeys.filter(k => !k.collected).forEach(k => addT(k.x, k.y, 2));
+    if (portal.active) addT(portal.x, portal.y, 0);
+    let best = null;
+    for (let h = 0; h < q.length && !best; h++) {
+        const [x, y] = q[h];
+        const here = targets.get(x + ',' + y);
+        if (here !== undefined && !(x === sx && y === sy)) {
+            // ключ — цель только если кристаллов за дверью не достать; иначе предпочитаем ближайшую цель любого типа
+            best = [x, y];
+            break;
+        }
+        for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = x + a, ny = y + b, k = nx + ',' + ny;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H || prev.has(k)) continue;
+            const c = map[ny][nx];
+            if (c === 1 || c === 3 || blocked.has(k)) continue;
+            prev.set(k, [x, y]);
+            q.push([nx, ny]);
+        }
+    }
+    if (!best) return null;
+    const path = [];
+    let cur = best;
+    while (cur) { path.push(cur); cur = prev.get(cur[0] + ',' + cur[1]); }
+    path.reverse(); // от игрока к цели
+    return path;
+}
+
+function updateIdleHint(dt) {
+    if (currentLevelIndex >= HINT_ARROW_LEVELS || victoryModal.style.display === 'flex') { idleHint.show = 0; return; }
+    const sig = player.gemsCollected + '|' + currentKeys.filter(k => k.collected).length + '|' + (portal.active ? 1 : 0);
+    if (sig !== idleHint.sig) { idleHint.sig = sig; idleHint.idle = 0; idleHint.shown = 0; }
+    idleHint.idle += dt;
+    const wait = currentLevelIndex < 5 ? 9 : 13;
+    if (idleHint.idle > wait && idleHint.shown < 7) {
+        idleHint.show = Math.min(1, idleHint.show + dt * 1.5);
+        idleHint.shown += dt;
+    } else {
+        idleHint.show = Math.max(0, idleHint.show - dt * 2);
+        if (idleHint.shown >= 7) { idleHint.idle = wait - 5; idleHint.shown = 0; }
+    }
+}
+
+function drawIdleHint(timeNow) {
+    if (idleHint.show <= 0.01) return;
+    const path = findObjectivePath();
+    if (!path || path.length < 3) return;
+    const wp = path[Math.min(3, path.length - 1)];
+    const ang = Math.atan2(wp[1] + 0.5 - player.y, wp[0] + 0.5 - player.x);
+    const px = player.x * CELL_SIZE, py = player.y * CELL_SIZE;
+    const pulse = 0.65 + 0.35 * Math.sin(timeNow * 5);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(ang);
+    ctx.globalAlpha = idleHint.show * 0.6 * pulse;
+    for (let i = 0; i < 2; i++) {
+        const off = 40 + i * 10 + Math.sin(timeNow * 5) * 3;
+        ctx.beginPath();
+        ctx.moveTo(off, -8); ctx.lineTo(off + 9, 0); ctx.lineTo(off, 8);
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#fde68a';
+        ctx.shadowColor = '#fbbf24';
+        ctx.shadowBlur = 10;
+        ctx.stroke();
+    }
+    ctx.restore();
+}
+
+// --- Эффектное открытие портала: волны, световой столб, «выскакивание» из ничего ---
+function drawPortalWithReveal(timeNow) {
+    const px = portal.x * CELL_SIZE, py = portal.y * CELL_SIZE;
+    if (!portalReveal) { drawPortal(px, py, portal.active, portal.angle); return; }
+    const t = portalReveal.t;
+    // световой столб
+    if (t < 2.0) {
+        const a = Math.max(0, 1 - t / 2.0) * 0.55;
+        const g = ctx.createLinearGradient(0, py - 190, 0, py + 10);
+        g.addColorStop(0, 'rgba(232,121,249,0)');
+        g.addColorStop(0.7, `rgba(232,121,249,${a})`);
+        g.addColorStop(1, `rgba(251,191,36,${a})`);
+        ctx.fillStyle = g;
+        ctx.fillRect(px - 20, py - 190, 40, 200);
+    }
+    // само кольцо портала с «пружинистым» появлением
+    const u = Math.min(1, t / 0.6), c1 = 1.70158, c3 = c1 + 1;
+    const sc = u >= 1 ? 1 : 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(Math.max(0.01, sc), Math.max(0.01, sc));
+    ctx.translate(-px, -py);
+    drawPortal(px, py, true, portal.angle + (t < 1 ? (1 - t) * 8 : 0));
+    ctx.restore();
+    // расходящиеся волны
+    for (let i = 0; i < 3; i++) {
+        const tt = t - i * 0.22;
+        if (tt <= 0 || tt >= 1.4) continue;
+        ctx.beginPath();
+        ctx.arc(px, py, 18 + tt * 200, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(0.8, 5 - tt * 3.5);
+        ctx.strokeStyle = (i % 2 ? 'rgba(251,191,36,' : 'rgba(240,171,252,') + (1 - tt / 1.4) * 0.85 + ')';
+        ctx.stroke();
+    }
 }
 
 function drawPortal(px, py, active, angle) {
@@ -2394,7 +2530,7 @@ function render() {
     }
 
     // 2. Портал
-    drawPortal(portal.x * CELL_SIZE, portal.y * CELL_SIZE, portal.active, portal.angle);
+    drawPortalWithReveal(timeNow);
 
     // 2.5. Двери (решётки) и магические барьеры
     for (const door of currentDoors) {
@@ -2440,6 +2576,7 @@ function render() {
     // 6. Игрок
     drawPlayer(player.x * CELL_SIZE, player.y * CELL_SIZE, player.bounce);
     drawShieldAura(player.x * CELL_SIZE, player.y * CELL_SIZE, timeNow);
+    drawIdleHint(timeNow);
 
     // 7. Частицы
     for (const p of particles) {
