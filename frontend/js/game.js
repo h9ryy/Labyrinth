@@ -100,7 +100,8 @@ let currentOrbs = []; // Сферы Тени (подбираемый бонус 
 let currentPlates = [];
 let currentBarriers = [];
 let levelFogOfWar = false;
-let teleportCooldown = 0;
+let teleportCooldown = 0;      // (устарело, не используется)
+const TELEPORT_RECHARGE = 5;    // перезарядка пары телепортов после использования, сек
 
 // --- ЩИТ И СФЕРА ТЕНИ ---
 const ORB_INVIS_TIME = 3.5;       // длительность невидимости от Сферы Тени, сек
@@ -269,7 +270,8 @@ function setupLevel(index) {
     currentTeleports = (levelData.teleports || []).map(tp => ({
         a: { x: tp.a.x, y: tp.a.y },
         b: { x: tp.b.x, y: tp.b.y },
-        color: tp.color || 'cyan'
+        color: tp.color || 'cyan',
+        cd: 0 // перезарядка этой пары рун, сек
     }));
 
     currentOrbs = (levelData.shadows || []).slice(0, 1).map(o => ({ x: o.x, y: o.y, collected: false }));
@@ -958,7 +960,7 @@ function update(dt) {
 
     // --- Таймер невидимости и механик ---
     mechanicTime += dt;
-    if (teleportCooldown > 0) teleportCooldown -= dt;
+    for (const tp of currentTeleports) { if (tp.cd > 0) tp.cd = Math.max(0, tp.cd - dt); }
 
     if (shieldGrace > 0) shieldGrace = Math.max(0, shieldGrace - dt);
 
@@ -995,31 +997,23 @@ function update(dt) {
         }
     }
 
-    // --- Проверка телепортов-рун ---
-    if (teleportCooldown <= 0) {
-        for (const tp of currentTeleports) {
-            const distA = Math.hypot(player.x - (tp.a.x + 0.5), player.y - (tp.a.y + 0.5));
-            const distB = Math.hypot(player.x - (tp.b.x + 0.5), player.y - (tp.b.y + 0.5));
-            if (distA < 0.38) {
-                const col = tp.color === 'amber' ? '#fbbf24' : '#38bdf8';
-                spawnSparkles((tp.a.x + 0.5) * CELL_SIZE, (tp.a.y + 0.5) * CELL_SIZE, col, 18);
-                player.x = tp.b.x + 0.5;
-                player.y = tp.b.y + 0.5;
-                teleportCooldown = 0.85;
-                if (window.sounds) window.sounds.playTeleportSound();
-                spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, col, 24);
-                break;
-            } else if (distB < 0.38) {
-                const col = tp.color === 'amber' ? '#fbbf24' : '#38bdf8';
-                spawnSparkles((tp.b.x + 0.5) * CELL_SIZE, (tp.b.y + 0.5) * CELL_SIZE, col, 18);
-                player.x = tp.a.x + 0.5;
-                player.y = tp.a.y + 0.5;
-                teleportCooldown = 0.85;
-                if (window.sounds) window.sounds.playTeleportSound();
-                spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, col, 24);
-                break;
-            }
-        }
+    // --- Проверка телепортов-рун (у каждой пары своя перезарядка TELEPORT_RECHARGE сек) ---
+    for (const tp of currentTeleports) {
+        if (tp.cd > 0) continue;
+        const distA = Math.hypot(player.x - (tp.a.x + 0.5), player.y - (tp.a.y + 0.5));
+        const distB = Math.hypot(player.x - (tp.b.x + 0.5), player.y - (tp.b.y + 0.5));
+        let from = null, to = null;
+        if (distA < 0.38) { from = tp.a; to = tp.b; }
+        else if (distB < 0.38) { from = tp.b; to = tp.a; }
+        if (!from) continue;
+        const col = tp.color === 'amber' ? '#fbbf24' : '#38bdf8';
+        spawnSparkles((from.x + 0.5) * CELL_SIZE, (from.y + 0.5) * CELL_SIZE, col, 18);
+        player.x = to.x + 0.5;
+        player.y = to.y + 0.5;
+        tp.cd = TELEPORT_RECHARGE;
+        if (window.sounds) window.sounds.playTeleportSound();
+        spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, col, 24);
+        break;
     }
 
     // --- Проверка нажимных плит и барьеров ---
@@ -2009,14 +2003,16 @@ function drawShadowOrb(orb, timeNow) {
     ctx.restore();
 }
 
-function drawTeleportRune(pos, color, timeNow) {
+function drawTeleportRune(pos, color, timeNow, cd) {
     const cx = (pos.x + 0.5) * CELL_SIZE;
     const cy = (pos.y + 0.5) * CELL_SIZE;
     const main = color === 'amber' ? '#fbbf24' : '#38bdf8';
     const glow = color === 'amber' ? 'rgba(251, 191, 36, 0.28)' : 'rgba(56, 189, 248, 0.28)';
 
+    const charging = cd > 0;
     ctx.save();
     ctx.translate(cx, cy);
+    if (charging) ctx.globalAlpha = 0.4;
 
     const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 26);
     g.addColorStop(0, glow);
@@ -2042,6 +2038,19 @@ function drawTeleportRune(pos, color, timeNow) {
     ctx.rotate(-timeNow * 2.2);
     ctx.strokeRect(-6, -6, 12, 12);
     ctx.restore();
+
+    if (charging) {
+        // кольцо заряда: заполняется по мере перезарядки
+        const frac = 1 - cd / TELEPORT_RECHARGE;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.beginPath(); ctx.arc(0, 0, 21, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = main;
+        ctx.beginPath(); ctx.arc(0, 0, 21, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac); ctx.stroke();
+        ctx.restore();
+    }
 }
 
 // Цвет пары «плита ↔ барьер» определяется id плиты, чтобы связь читалась с первого взгляда
@@ -2377,8 +2386,8 @@ function render() {
         drawSpikeTile(sp, mechanicTime);
     }
     for (const tp of currentTeleports) {
-        drawTeleportRune(tp.a, tp.color, timeNow);
-        drawTeleportRune(tp.b, tp.color, timeNow);
+        drawTeleportRune(tp.a, tp.color, timeNow, tp.cd);
+        drawTeleportRune(tp.b, tp.color, timeNow, tp.cd);
     }
     for (const pl of currentPlates) {
         drawPlate(pl, timeNow);
