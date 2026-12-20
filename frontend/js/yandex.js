@@ -39,17 +39,46 @@ const YandexManager = {
         } catch (e) {}
     },
 
+    _defaultProgress() {
+        return {
+            unlockedLevel: 0,
+            cleanLevels: [],
+            gemsBalance: 0,
+            claimedGemLevels: [],
+            ownedSkins: ['knight'],
+            selectedSkin: 'knight',
+            shieldCount: 0
+        };
+    },
+
+    _normalizeProgress(data) {
+        const d = data && typeof data === 'object' ? data : {};
+        const owned = Array.isArray(d.ownedSkins)
+            ? d.ownedSkins.filter(s => typeof s === 'string' && s.length > 0)
+            : [];
+        if (!owned.includes('knight')) owned.unshift('knight');
+        const uniqueOwned = Array.from(new Set(owned));
+        const selected = (typeof d.selectedSkin === 'string' && uniqueOwned.includes(d.selectedSkin))
+            ? d.selectedSkin
+            : 'knight';
+        return {
+            unlockedLevel: (typeof d.unlockedLevel === 'number' && d.unlockedLevel >= 0) ? d.unlockedLevel : 0,
+            cleanLevels: Array.isArray(d.cleanLevels) ? Array.from(new Set(d.cleanLevels.filter(n => typeof n === 'number'))).sort((a, b) => a - b) : [],
+            gemsBalance: (typeof d.gemsBalance === 'number' && d.gemsBalance >= 0) ? Math.floor(d.gemsBalance) : 0,
+            claimedGemLevels: Array.isArray(d.claimedGemLevels) ? Array.from(new Set(d.claimedGemLevels.filter(n => typeof n === 'number'))).sort((a, b) => a - b) : [],
+            ownedSkins: uniqueOwned,
+            selectedSkin: selected,
+            shieldCount: (typeof d.shieldCount === 'number' && d.shieldCount >= 0) ? Math.min(9, Math.floor(d.shieldCount)) : 0
+        };
+    },
+
     getLocalProgress() {
         try {
             const raw = localStorage.getItem(this.STORAGE_KEY);
-            if (!raw) return { unlockedLevel: 0, cleanLevels: [] };
-            const parsed = JSON.parse(raw);
-            return {
-                unlockedLevel: typeof parsed.unlockedLevel === 'number' && parsed.unlockedLevel >= 0 ? parsed.unlockedLevel : 0,
-                cleanLevels: Array.isArray(parsed.cleanLevels) ? parsed.cleanLevels.filter(n => typeof n === 'number') : []
-            };
+            if (!raw) return this._defaultProgress();
+            return this._normalizeProgress(JSON.parse(raw));
         } catch (e) {
-            return { unlockedLevel: 0, cleanLevels: [] };
+            return this._defaultProgress();
         }
     },
 
@@ -57,7 +86,7 @@ const YandexManager = {
         return this.getLocalProgress().unlockedLevel;
     },
 
-    saveProgress(unlockedLevel, cleanLevels = null) {
+    saveProgress(unlockedLevel, cleanLevels = null, extra = null) {
         const currentLocal = this.getLocalProgress();
         const bestUnlocked = Math.max(currentLocal.unlockedLevel, unlockedLevel);
         const mergedClean = Array.from(new Set([
@@ -65,7 +94,27 @@ const YandexManager = {
             ...(Array.isArray(cleanLevels) ? cleanLevels : [])
         ])).sort((a, b) => a - b);
 
-        const payload = { unlockedLevel: bestUnlocked, cleanLevels: mergedClean };
+        const ext = extra && typeof extra === 'object' ? extra : {};
+        const mergedClaimed = Array.from(new Set([
+            ...currentLocal.claimedGemLevels,
+            ...(Array.isArray(ext.claimedGemLevels) ? ext.claimedGemLevels : [])
+        ])).sort((a, b) => a - b);
+        const mergedSkins = Array.from(new Set([
+            'knight',
+            ...currentLocal.ownedSkins,
+            ...(Array.isArray(ext.ownedSkins) ? ext.ownedSkins : [])
+        ]));
+
+        const payload = this._normalizeProgress({
+            unlockedLevel: bestUnlocked,
+            cleanLevels: mergedClean,
+            gemsBalance: typeof ext.gemsBalance === 'number' ? ext.gemsBalance : currentLocal.gemsBalance,
+            claimedGemLevels: mergedClaimed,
+            ownedSkins: mergedSkins,
+            selectedSkin: typeof ext.selectedSkin === 'string' ? ext.selectedSkin : currentLocal.selectedSkin,
+            shieldCount: typeof ext.shieldCount === 'number' ? ext.shieldCount : currentLocal.shieldCount
+        });
+
         try {
             localStorage.setItem(this.STORAGE_KEY, JSON.stringify(payload));
         } catch (e) {
@@ -81,6 +130,7 @@ const YandexManager = {
                 }).catch(() => {});
             } catch (e) {}
         }
+        return payload;
     },
 
     resetProgress() {
@@ -90,9 +140,10 @@ const YandexManager = {
 
         if (this.ysdk && typeof this.ysdk.getPlayer === 'function') {
             try {
+                const empty = this._defaultProgress();
                 this.ysdk.getPlayer({ scopes: false }).then(player => {
                     if (player && typeof player.setData === 'function') {
-                        player.setData({ unlockedLevel: 0, cleanLevels: [] }).catch(() => {});
+                        player.setData(empty).catch(() => {});
                     }
                 }).catch(() => {});
             } catch (e) {}
@@ -107,14 +158,36 @@ const YandexManager = {
             try {
                 this.ysdk.getPlayer({ scopes: false }).then(player => {
                     if (player && typeof player.getData === 'function') {
-                        player.getData(['unlockedLevel', 'cleanLevels']).then(data => {
-                            const cloudUnlocked = (data && typeof data.unlockedLevel === 'number') ? data.unlockedLevel : 0;
-                            const cloudClean = (data && Array.isArray(data.cleanLevels)) ? data.cleanLevels : [];
-                            const bestUnlocked = Math.max(localData.unlockedLevel, cloudUnlocked);
-                            const mergedClean = Array.from(new Set([...localData.cleanLevels, ...cloudClean])).sort((a, b) => a - b);
+                        player.getData(['unlockedLevel', 'cleanLevels', 'gemsBalance', 'claimedGemLevels', 'ownedSkins', 'selectedSkin', 'shieldCount']).then(data => {
+                            const cloud = this._normalizeProgress(data);
+                            const bestUnlocked = Math.max(localData.unlockedLevel, cloud.unlockedLevel);
+                            const mergedClean = Array.from(new Set([...localData.cleanLevels, ...cloud.cleanLevels])).sort((a, b) => a - b);
+                            const mergedClaimed = Array.from(new Set([...localData.claimedGemLevels, ...cloud.claimedGemLevels])).sort((a, b) => a - b);
+                            const mergedSkins = Array.from(new Set(['knight', ...localData.ownedSkins, ...cloud.ownedSkins]));
+                            const bestGems = Math.max(localData.gemsBalance, cloud.gemsBalance);
+                            const bestShield = Math.max(localData.shieldCount, cloud.shieldCount);
+                            const selected = mergedSkins.includes(localData.selectedSkin)
+                                ? localData.selectedSkin
+                                : (mergedSkins.includes(cloud.selectedSkin) ? cloud.selectedSkin : 'knight');
 
-                            if (bestUnlocked > localData.unlockedLevel || mergedClean.length > localData.cleanLevels.length) {
-                                const merged = { unlockedLevel: bestUnlocked, cleanLevels: mergedClean };
+                            const changed =
+                                bestUnlocked > localData.unlockedLevel ||
+                                mergedClean.length > localData.cleanLevels.length ||
+                                mergedClaimed.length > localData.claimedGemLevels.length ||
+                                mergedSkins.length > localData.ownedSkins.length ||
+                                bestGems > localData.gemsBalance ||
+                                bestShield > localData.shieldCount;
+
+                            if (changed) {
+                                const merged = this._normalizeProgress({
+                                    unlockedLevel: bestUnlocked,
+                                    cleanLevels: mergedClean,
+                                    gemsBalance: bestGems,
+                                    claimedGemLevels: mergedClaimed,
+                                    ownedSkins: mergedSkins,
+                                    selectedSkin: selected,
+                                    shieldCount: bestShield
+                                });
                                 try {
                                     localStorage.setItem(this.STORAGE_KEY, JSON.stringify(merged));
                                 } catch (e) {}

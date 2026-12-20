@@ -7,7 +7,7 @@
     <!-- Яндекс Игры SDK (по стандарту платформы /sdk.js с онлайн-резервом) -->
     <script src="/sdk.js" onerror="this.onerror=null;this.src='https://sdk.games.s3.yandex.net/sdk.js';"></script>
     <!-- Стили -->
-    <link rel="stylesheet" href="frontend/css/style.css?v=40">
+    <link rel="stylesheet" href="frontend/css/style.css?v=45">
 </head>
 <body>
 
@@ -36,9 +36,14 @@
             </div>
         </div>
 
+        <div class="wallet-gain-box" id="modalWalletInfo"></div>
+
         <div class="chapter-progress-box" id="modalChapterProgress"></div>
 
-        <button class="modal-btn" id="nextLevelBtn">Следующий уровень ➔</button>
+        <div class="modal-buttons">
+            <button class="modal-btn" id="nextLevelBtn">Следующий уровень ➔</button>
+            <button class="modal-btn secondary-btn" id="victoryShopBtn">🏪 Магазин</button>
+        </div>
     </div>
 </div>
 
@@ -63,8 +68,124 @@
             <div class="modal-title" style="margin-bottom: 0;">🗺️ Выбор уровня</div>
             <button class="ui-btn levels-close-btn" id="closeLevelsBtn" title="Закрыть">✕</button>
         </div>
-        <div class="levels-subtitle">Пройдено: <span id="levelsProgressText">0 / 25</span></div>
+        <div class="levels-subtitle">Пройдено: <span id="levelsProgressText">0 / 100</span></div>
         <div class="levels-grid" id="levelsGrid"></div>
+    </div>
+</div>
+
+<!-- Главное меню (Хаб 2×2: Скины, Магазин, Главы и уровни, Настройки) -->
+<div id="hub-modal">
+    <div class="hub-container">
+        <div class="hub-header">
+            <div class="hub-title">Меню</div>
+            <div class="hub-header-right">
+                <div class="shop-balance">
+                    <svg class="hud-svg gem-svg" viewBox="0 0 24 24" fill="currentColor" style="display:inline-block;vertical-align:-3px;margin-right:4px;width:15px;height:15px;"><path d="M12 2L3 9l9 13 9-13-9-7zm0 3.2L17.4 9 12 17.6 6.6 9 12 5.2z"/></svg>
+                    <span id="hubGemsBalance">0</span>
+                </div>
+                <button class="hub-close-btn" id="closeHubBtn" title="Закрыть">✕</button>
+            </div>
+        </div>
+        <div class="hub-grid">
+            <button class="hub-card hub-card-skins" id="hubSkinsBtn">
+                <div class="hub-card-visual">
+                    <canvas id="hubHeroPreview" width="88" height="88"></canvas>
+                </div>
+                <div class="hub-card-content">
+                    <div class="hub-card-title">Скины</div>
+                    <div class="hub-card-sub" id="hubSkinsSub">Надет: Рыцарь • 1 / 5</div>
+                </div>
+                <div class="hub-card-arrow">➔</div>
+            </button>
+
+            <button class="hub-card hub-card-shop" id="hubShopBtn">
+                <span class="hub-card-dot" id="hubShopDot"></span>
+                <div class="hub-card-visual hub-icon-ring gold">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>
+                </div>
+                <div class="hub-card-content">
+                    <div class="hub-card-title">Магазин</div>
+                    <div class="hub-card-sub" id="hubShopSub">Щиты и облики за кристаллы</div>
+                </div>
+                <div class="hub-card-arrow">➔</div>
+            </button>
+
+            <button class="hub-card hub-card-levels" id="hubLevelsBtn">
+                <div class="hub-card-visual hub-icon-ring emerald">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+                </div>
+                <div class="hub-card-content">
+                    <div class="hub-card-title">Главы и уровни</div>
+                    <div class="hub-card-sub" id="hubLevelsSub">Пройдено: 0 / 100</div>
+                    <div class="hub-mini-bar"><div class="hub-mini-fill" id="hubLevelsFill" style="width: 0%"></div></div>
+                </div>
+                <div class="hub-card-arrow">➔</div>
+            </button>
+
+            <button class="hub-card hub-card-settings" id="hubSettingsBtn">
+                <div class="hub-card-visual hub-icon-ring slate">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+                </div>
+                <div class="hub-card-content">
+                    <div class="hub-card-title">Настройки</div>
+                    <div class="hub-card-sub">Звук, язык и сброс прогресса</div>
+                </div>
+                <div class="hub-card-arrow">➔</div>
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Модальное окно гардероба скинов (надеть / выбрать облик) -->
+<div id="skins-modal">
+    <div class="modal-card shop-card">
+        <div class="levels-header">
+            <div class="modal-title" style="margin-bottom: 0;">🎭 Скины</div>
+            <div class="shop-header-right">
+                <div class="shop-balance">💎 <span id="skinsGemsBalance">0</span></div>
+                <button class="ui-btn levels-close-btn" id="closeSkinsBtn" title="Закрыть">✕</button>
+            </div>
+        </div>
+        <div class="levels-subtitle" style="margin-bottom: 10px;">Выбери облик героя</div>
+        <div class="skins-grid" id="wardrobeGrid"></div>
+    </div>
+</div>
+
+<!-- Модальное окно магазина скинов и щита -->
+<div id="shop-modal">
+    <div class="modal-card shop-card">
+        <div class="levels-header">
+            <div class="modal-title" style="margin-bottom: 0;">🏪 Магазин</div>
+            <div class="shop-header-right">
+                <div class="shop-balance">💎 <span id="shopGemsBalance">0</span></div>
+                <button class="ui-btn levels-close-btn" id="closeShopBtn" title="Закрыть">✕</button>
+            </div>
+        </div>
+        <div class="shop-shield-box">
+            <div class="shop-shield-info">
+                <div class="shop-shield-icon">🛡️</div>
+                <div>
+                    <div class="shop-shield-title">Щит (запас: <span id="shopShieldCount">0</span> / 9)</div>
+                    <div class="shop-shield-desc">Спасает от 1 ошибки на уровне • 2 сек неуязвимости</div>
+                </div>
+            </div>
+            <button class="modal-btn shop-buy-btn" id="buyShieldShopBtn">Купить • 10 💎</button>
+        </div>
+        <div class="skins-section-title">Облики героя</div>
+        <div class="skins-grid" id="skinsGrid"></div>
+    </div>
+</div>
+
+<!-- Модальное окно подтверждения покупки щита на уровне -->
+<div id="buy-shield-modal">
+    <div class="modal-card settings-card">
+        <div class="modal-icon">🛡️</div>
+        <div class="modal-title" style="font-size: 22px;">Купить щит?</div>
+        <div class="modal-subtitle" id="buyShieldSubtitle">Стоимость: 10 💎</div>
+        <div class="modal-buttons">
+            <button class="modal-btn" id="confirmBuyShieldBtn">Купить за 10 💎</button>
+            <button class="modal-btn secondary-btn" id="cancelBuyShieldBtn">Отмена</button>
+        </div>
     </div>
 </div>
 
@@ -78,6 +199,7 @@
         <div class="modal-subtitle" style="margin-bottom: 18px;">Управление звуком и прогрессом</div>
         <div class="modal-buttons">
             <button class="modal-btn secondary-btn" id="settingsSoundBtn">🔊 Звук: Вкл</button>
+            <button class="modal-btn secondary-btn lang-btn-disabled" id="settingsLangBtn" disabled>🌐 Язык: Русский (скоро)</button>
             <button class="modal-btn danger-btn" id="resetProgressBtn">🗑️ Сбросить прогресс</button>
         </div>
     </div>
@@ -90,19 +212,53 @@
     <div class="ui-layer">
         <div class="ui-left">
             <div class="ui-badge level-badge" id="levelTitle" title="Открыть выбор уровня">🏰 Уровень 1</div>
-            <div class="ui-badge timer-badge">⏱️ <span id="timerVal">00:00</span></div>
+            <div class="ui-badge timer-badge">
+                <svg class="hud-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span id="timerVal">00:00</span>
+            </div>
         </div>
         <div class="ui-center">
             <div class="ui-badge chapter-hud-badge" id="hudChapterBar" title="Прогресс текущей главы"></div>
         </div>
         <div class="ui-right">
-            <div class="ui-badge gem-badge">💎 <span id="gemCount" style="color: #fff;">0 / 3</span></div>
-            <button class="ui-btn" id="levelsBtn" title="Выбор уровня">🗺️</button>
-            <button class="ui-btn" id="soundBtn" title="Вкл/Выкл звук">🔊</button>
-            <button class="ui-btn" id="restartBtn" title="Перезапустить уровень">🔄</button>
-            <button class="ui-btn" id="settingsBtn" title="Настройки">⚙️</button>
+            <div class="ui-badge gem-badge">
+                <svg class="hud-svg gem-svg" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L3 9l9 13 9-13-9-7zm0 3.2L17.4 9 12 17.6 6.6 9 12 5.2z"/></svg>
+                <span id="gemCount" style="color: #fff;">0 / 3</span>
+            </div>
+            <button class="ui-badge hud-restart-btn" id="restartBtn" title="Перезапустить уровень">
+                <svg class="hud-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+            <button class="ui-badge hud-menu-btn" id="menuBtn" title="Меню">
+                <svg class="hud-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+                <span>Меню</span>
+                <span class="shop-dot" id="shopDot"></span>
+            </button>
         </div>
     </div>
+
+    <button class="shield-hud-btn empty" id="shieldHudBtn" title="Щит (E / Q)">
+        <span class="shield-orbit-ring"></span>
+        <span class="shield-inner-core">
+            <svg class="shield-hud-svg" viewBox="0 0 32 32" fill="none">
+                <defs>
+                    <linearGradient id="shieldFaceGrad" x1="6" y1="3" x2="26" y2="29" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#38bdf8"/>
+                        <stop offset="50%" stop-color="#1d4ed8"/>
+                        <stop offset="100%" stop-color="#0f172a"/>
+                    </linearGradient>
+                    <linearGradient id="shieldRimGrad" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#fef08a"/>
+                        <stop offset="55%" stop-color="#f59e0b"/>
+                        <stop offset="100%" stop-color="#92400e"/>
+                    </linearGradient>
+                </defs>
+                <path d="M16 3L5 7.5V15.5C5 22.8 9.8 28.2 16 30C22.2 28.2 27 22.8 27 15.5V7.5L16 3Z" fill="url(#shieldFaceGrad)" stroke="url(#shieldRimGrad)" stroke-width="2.2" stroke-linejoin="round"/>
+                <path d="M16 6.2L8.2 9.4V15.2C8.2 20.6 11.7 24.8 16 26.4C20.3 24.8 23.8 20.6 23.8 15.2V9.4L16 6.2Z" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.28)" stroke-width="0.9"/>
+                <path d="M16 8.5V24M10.5 14.5H21.5" stroke="#fef08a" stroke-width="2" stroke-linecap="round" opacity="0.9"/>
+            </svg>
+        </span>
+        <span class="shield-charge-badge" id="shieldHudText">0</span>
+    </button>
 
     <div class="level-hint" id="levelHint"></div>
     <div class="portal-hint" id="portalHint">✨ Портал открыт! Беги к выходу! ✨</div>
@@ -110,10 +266,10 @@
 </div>
 
 <!-- Модули скриптов: Яндекс SDK -> Звуки -> Уровни -> Игровой процесс -->
-<script src="frontend/js/yandex.js?v=40"></script>
-<script src="frontend/js/sound.js?v=40"></script>
-<script src="frontend/js/levels.js?v=40"></script>
-<script src="frontend/js/game.js?v=40"></script>
+<script src="frontend/js/yandex.js?v=45"></script>
+<script src="frontend/js/sound.js?v=45"></script>
+<script src="frontend/js/levels.js?v=45"></script>
+<script src="frontend/js/game.js?v=45"></script>
 
 </body>
 </html>

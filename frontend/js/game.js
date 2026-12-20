@@ -13,6 +13,20 @@ const modalChapterProgressEl = document.getElementById('modalChapterProgress');
 const timerValEl = document.getElementById('timerVal');
 const levelTitleEl = document.getElementById('levelTitle');
 const soundBtn = document.getElementById('soundBtn');
+const menuBtn = document.getElementById('menuBtn');
+const hubModal = document.getElementById('hub-modal');
+const closeHubBtn = document.getElementById('closeHubBtn');
+const hubGemsBalanceEl = document.getElementById('hubGemsBalance');
+const hubSkinsBtn = document.getElementById('hubSkinsBtn');
+const hubSkinsSubEl = document.getElementById('hubSkinsSub');
+const hubHeroPreviewCanvas = document.getElementById('hubHeroPreview');
+const hubShopBtn = document.getElementById('hubShopBtn');
+const hubShopDot = document.getElementById('hubShopDot');
+const hubShopSubEl = document.getElementById('hubShopSub');
+const hubLevelsBtn = document.getElementById('hubLevelsBtn');
+const hubLevelsSubEl = document.getElementById('hubLevelsSub');
+const hubLevelsFillEl = document.getElementById('hubLevelsFill');
+const hubSettingsBtn = document.getElementById('hubSettingsBtn');
 const restartBtn = document.getElementById('restartBtn');
 const levelsBtn = document.getElementById('levelsBtn');
 const levelsModal = document.getElementById('levels-modal');
@@ -30,6 +44,27 @@ const controlsHintEl = document.querySelector('.controls-hint');
 const caughtModal = document.getElementById('caught-modal');
 const continueInvisBtn = document.getElementById('continueInvisBtn');
 const restartFromCaughtBtn = document.getElementById('restartFromCaughtBtn');
+const shopBtn = document.getElementById('shopBtn');
+const shopDot = document.getElementById('shopDot');
+const skinsBtn = document.getElementById('skinsBtn');
+const skinsModal = document.getElementById('skins-modal');
+const closeSkinsBtn = document.getElementById('closeSkinsBtn');
+const skinsGemsBalanceEl = document.getElementById('skinsGemsBalance');
+const wardrobeGridEl = document.getElementById('wardrobeGrid');
+const shopModal = document.getElementById('shop-modal');
+const closeShopBtn = document.getElementById('closeShopBtn');
+const shopGemsBalanceEl = document.getElementById('shopGemsBalance');
+const shopShieldCountEl = document.getElementById('shopShieldCount');
+const buyShieldShopBtn = document.getElementById('buyShieldShopBtn');
+const skinsGridEl = document.getElementById('skinsGrid');
+const victoryShopBtn = document.getElementById('victoryShopBtn');
+const modalWalletInfoEl = document.getElementById('modalWalletInfo');
+const buyShieldModal = document.getElementById('buy-shield-modal');
+const buyShieldSubtitleEl = document.getElementById('buyShieldSubtitle');
+const confirmBuyShieldBtn = document.getElementById('confirmBuyShieldBtn');
+const cancelBuyShieldBtn = document.getElementById('cancelBuyShieldBtn');
+const shieldHudBtn = document.getElementById('shieldHudBtn');
+const shieldHudTextEl = document.getElementById('shieldHudText');
 
 // 3. Размеры экрана и Canvas
 let W = window.innerWidth;
@@ -49,12 +84,44 @@ const WALL_DEPTH = 12;
 
 // 4. Состояние игры
 let currentLevelIndex = 0;
-const initialProgress = window.YandexManager ? window.YandexManager.getLocalProgress() : { unlockedLevel: 0, cleanLevels: [] };
+const initialProgress = window.YandexManager ? window.YandexManager.getLocalProgress() : {
+    unlockedLevel: 0,
+    cleanLevels: [],
+    gemsBalance: 0,
+    claimedGemLevels: [],
+    ownedSkins: ['knight'],
+    selectedSkin: 'knight',
+    shieldCount: 0
+};
 const UNLOCK_ALL_LEVELS_FOR_TEST = true; // Временно для теста: открыты все уровни (перед релизом поставить false)
 let unlockedLevel = UNLOCK_ALL_LEVELS_FOR_TEST
     ? window.LEVELS.length - 1
     : Math.min(initialProgress.unlockedLevel, window.LEVELS.length - 1);
 const cleanLevelsSet = new Set(initialProgress.cleanLevels);
+
+// Экономика: копилка кристаллов, скины и щит-расходник
+const SHIELD_PRICE = 10;
+const MAX_SHIELD_STOCK = 9;
+const SKINS = [
+    { id: 'knight', name: 'Рыцарь', price: 0, chapterReq: 0, condText: 'Базовый облик' },
+    { id: 'rogue', name: 'Разбойник', price: 25, chapterReq: 1, condText: 'Глава 1 или 25 💎' },
+    { id: 'mage', name: 'Маг', price: 60, chapterReq: 5, condText: 'Глава 5 или 60 💎' },
+    { id: 'golden', name: 'Золотой Рыцарь', price: 120, chapterReq: 10, condText: 'Глава 10 или 120 💎' },
+    { id: 'ghost', name: 'Призрак', price: 200, chapterReq: 20, condText: 'Глава 20 или 200 💎' }
+];
+let gemsBalance = typeof initialProgress.gemsBalance === 'number' ? initialProgress.gemsBalance : 0;
+const claimedGemLevelsSet = new Set(Array.isArray(initialProgress.claimedGemLevels) ? initialProgress.claimedGemLevels : []);
+const ownedSkinsSet = new Set(Array.isArray(initialProgress.ownedSkins) ? initialProgress.ownedSkins : ['knight']);
+ownedSkinsSet.add('knight');
+let selectedSkin = (typeof initialProgress.selectedSkin === 'string' && ownedSkinsSet.has(initialProgress.selectedSkin))
+    ? initialProgress.selectedSkin
+    : 'knight';
+let shieldCount = typeof initialProgress.shieldCount === 'number' ? initialProgress.shieldCount : 0;
+let shopAnimRaf = null;
+let wasPausedBeforeHub = false;
+let wasPausedBeforeShop = false;
+let wasPausedBeforeSkins = false;
+let wasPausedBeforeBuyShield = false;
 let wasCaughtThisLevel = false;
 let levelHintTimer = null;
 let wasPausedBeforeLevels = false;
@@ -396,8 +463,39 @@ function onLevelComplete() {
     if (!wasCaughtThisLevel) {
         cleanLevelsSet.add(currentLevelIndex);
     }
-    if (window.YandexManager) {
-        window.YandexManager.saveProgress(unlockedLevel, Array.from(cleanLevelsSet));
+
+    // Копилка кристаллов: начисляем ТОЛЬКО за новые пройденные уровни
+    let gemsEarned = 0;
+    if (!claimedGemLevelsSet.has(currentLevelIndex)) {
+        claimedGemLevelsSet.add(currentLevelIndex);
+        gemsEarned = player.gemsCollected;
+        gemsBalance += gemsEarned;
+    }
+
+    // Автооткрытие скинов по завершённым главам
+    const chapterNumCompleted = (currentLevelIndex % 5 === 4) ? Math.floor(currentLevelIndex / 5) + 1 : 0;
+    let newlyUnlockedSkinName = null;
+    if (chapterNumCompleted > 0) {
+        SKINS.forEach(skin => {
+            if (skin.chapterReq === chapterNumCompleted && !ownedSkinsSet.has(skin.id)) {
+                ownedSkinsSet.add(skin.id);
+                newlyUnlockedSkinName = skin.name;
+            }
+        });
+    }
+
+    persistProgress();
+    updateShopDot();
+    updateShieldHudButton();
+
+    if (modalWalletInfoEl) {
+        if (gemsEarned > 0) {
+            const skinBonus = newlyUnlockedSkinName ? ` • Открыт облик «${newlyUnlockedSkinName}»!` : '';
+            modalWalletInfoEl.textContent = `+${gemsEarned} 💎 в копилку (Всего: ${gemsBalance} 💎)${skinBonus}`;
+        } else {
+            const skinBonus = newlyUnlockedSkinName ? ` • Открыт облик «${newlyUnlockedSkinName}»!` : '';
+            modalWalletInfoEl.textContent = `Кристаллы уже получены (Всего: ${gemsBalance} 💎)${skinBonus}`;
+        }
     }
 
     const mins = Math.floor(levelSeconds / 60).toString().padStart(2, '0');
@@ -469,22 +567,482 @@ nextLevelBtn.onclick = function(e) {
     }
 };
 
+// =======================================================
+// КОПИЛКА, МАГАЗИН СКИНОВ И ПОКУПКА ЩИТА
+// =======================================================
+function persistProgress() {
+    if (!window.YandexManager) return;
+    window.YandexManager.saveProgress(unlockedLevel, Array.from(cleanLevelsSet), {
+        gemsBalance,
+        claimedGemLevels: Array.from(claimedGemLevelsSet),
+        ownedSkins: Array.from(ownedSkinsSet),
+        selectedSkin,
+        shieldCount
+    });
+}
+
+function hasAffordableNewSkin() {
+    return SKINS.some(s => !ownedSkinsSet.has(s.id) && s.price > 0 && gemsBalance >= s.price);
+}
+
+function updateShopDot() {
+    const canAfford = hasAffordableNewSkin();
+    if (shopDot) shopDot.classList.toggle('visible', canAfford);
+    if (hubShopDot) hubShopDot.classList.toggle('visible', canAfford);
+}
+
+function updateHubCardData() {
+    if (hubGemsBalanceEl) hubGemsBalanceEl.textContent = gemsBalance;
+    if (hubSkinsSubEl) {
+        const curSkin = SKINS.find(s => s.id === selectedSkin) || SKINS[0];
+        hubSkinsSubEl.textContent = `Надет: ${curSkin.name} • ${ownedSkinsSet.size} / ${SKINS.length}`;
+    }
+    if (hubShopSubEl) {
+        hubShopSubEl.textContent = `Щитов: ${shieldCount}/${MAX_SHIELD_STOCK} • Облики и защита`;
+    }
+    const total = window.LEVELS.length;
+    const completedCount = UNLOCK_ALL_LEVELS_FOR_TEST ? cleanLevelsSet.size : Math.min(unlockedLevel, total);
+    if (hubLevelsSubEl) hubLevelsSubEl.textContent = `Пройдено: ${completedCount} / ${total}`;
+    if (hubLevelsFillEl) hubLevelsFillEl.style.width = `${Math.round((completedCount / Math.max(1, total)) * 100)}%`;
+}
+
+function openHubModal() {
+    if (!hubModal || isAdvActive) return;
+    wasPausedBeforeHub = isGamePaused;
+    isGamePaused = true;
+    if (window.YandexManager) window.YandexManager.gameplayStop();
+    updateHubCardData();
+    updateShopDot();
+    hubModal.style.display = 'flex';
+    startShopPreviewLoop();
+}
+
+function closeHubModal() {
+    if (!hubModal) return;
+    hubModal.style.display = 'none';
+    const otherPreviewOpen =
+        (shopModal && shopModal.style.display === 'flex') ||
+        (skinsModal && skinsModal.style.display === 'flex');
+    if (!otherPreviewOpen) stopShopPreviewLoop();
+    const otherOpen =
+        caughtModalShown ||
+        victoryModal.style.display === 'flex' ||
+        (levelsModal && levelsModal.style.display === 'flex') ||
+        (settingsModal && settingsModal.style.display === 'flex') ||
+        otherPreviewOpen ||
+        (buyShieldModal && buyShieldModal.style.display === 'flex');
+    if (!otherOpen) {
+        isGamePaused = wasPausedBeforeHub;
+        if (!isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
+    }
+}
+
+if (menuBtn) menuBtn.onclick = openHubModal;
+if (closeHubBtn) closeHubBtn.onclick = closeHubModal;
+if (hubModal) {
+    hubModal.addEventListener('click', (e) => {
+        if (e.target === hubModal) closeHubModal();
+    });
+}
+if (hubSkinsBtn) {
+    hubSkinsBtn.onclick = () => {
+        if (hubModal) hubModal.style.display = 'none';
+        isGamePaused = wasPausedBeforeHub;
+        openSkinsModal();
+    };
+}
+if (hubShopBtn) {
+    hubShopBtn.onclick = () => {
+        if (hubModal) hubModal.style.display = 'none';
+        isGamePaused = wasPausedBeforeHub;
+        openShopModal();
+    };
+}
+if (hubLevelsBtn) {
+    hubLevelsBtn.onclick = () => {
+        if (hubModal) hubModal.style.display = 'none';
+        isGamePaused = wasPausedBeforeHub;
+        openLevelsModal();
+    };
+}
+if (hubSettingsBtn) {
+    hubSettingsBtn.onclick = () => {
+        if (hubModal) hubModal.style.display = 'none';
+        isGamePaused = wasPausedBeforeHub;
+        openSettingsModal();
+    };
+}
+
+function updateShieldHudButton() {
+    if (!shieldHudBtn || !shieldHudTextEl) return;
+    shieldHudBtn.classList.remove('active', 'has-stock', 'empty');
+    if (shieldGrace > 0) {
+        shieldHudBtn.classList.add('active');
+        shieldHudTextEl.textContent = `${Math.ceil(shieldGrace)}с`;
+        shieldHudBtn.title = `Неуязвимость (${shieldGrace.toFixed(1)}с)`;
+    } else if (shieldEnabled && shieldActive) {
+        shieldHudBtn.classList.add('active');
+        shieldHudTextEl.textContent = shieldCount > 0 ? String(shieldCount) : '✓';
+        shieldHudBtn.title = 'Щит активен';
+    } else if (shieldCount > 0) {
+        shieldHudBtn.classList.add('has-stock');
+        shieldHudTextEl.textContent = String(shieldCount);
+        shieldHudBtn.title = `Активировать щит (${shieldCount} шт.) • E / Q`;
+    } else {
+        shieldHudBtn.classList.add('empty');
+        shieldHudTextEl.textContent = '0';
+        shieldHudBtn.title = `Купить щит за ${SHIELD_PRICE} 💎 • E / Q`;
+    }
+}
+
+function startShopPreviewLoop() {
+    stopShopPreviewLoop();
+    const tick = () => {
+        const shopOpen = shopModal && shopModal.style.display === 'flex';
+        const skinsOpen = skinsModal && skinsModal.style.display === 'flex';
+        const hubOpen = hubModal && hubModal.style.display === 'flex';
+        if (!shopOpen && !skinsOpen && !hubOpen) {
+            shopAnimRaf = null;
+            return;
+        }
+        const now = performance.now();
+        if (hubOpen && hubHeroPreviewCanvas) {
+            const hctx = hubHeroPreviewCanvas.getContext('2d');
+            if (hctx) {
+                const dpr = window.devicePixelRatio || 1;
+                const size = 78;
+                if (hubHeroPreviewCanvas.width !== size * dpr || hubHeroPreviewCanvas.height !== size * dpr) {
+                    hubHeroPreviewCanvas.width = size * dpr;
+                    hubHeroPreviewCanvas.height = size * dpr;
+                }
+                hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                hctx.clearRect(0, 0, size, size);
+                drawHeroSprite(hctx, selectedSkin, size / 2, size / 2 + 2, now * 0.005, Math.sin(now * 0.0014) * 0.45 - Math.PI * 0.12, now, {
+                    scale: 1.32,
+                    isInvisible: false,
+                    isGrace: false
+                });
+            }
+        }
+        const previews = [];
+        if (shopOpen && skinsGridEl) {
+            skinsGridEl.querySelectorAll('canvas[data-skin-id]').forEach(c => previews.push(c));
+        }
+        if (skinsOpen && wardrobeGridEl) {
+            wardrobeGridEl.querySelectorAll('canvas[data-skin-id]').forEach(c => previews.push(c));
+        }
+        previews.forEach(cv => {
+            const pctx = cv.getContext('2d');
+            if (!pctx) return;
+            const dpr = window.devicePixelRatio || 1;
+            const size = 68;
+            if (cv.width !== size * dpr || cv.height !== size * dpr) {
+                cv.width = size * dpr;
+                cv.height = size * dpr;
+            }
+            pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            pctx.clearRect(0, 0, size, size);
+            const skinId = cv.getAttribute('data-skin-id');
+            const bounce = now * 0.005;
+            const angle = Math.sin(now * 0.0016) * 0.45 - Math.PI * 0.12;
+            drawHeroSprite(pctx, skinId, size / 2, size / 2 + 2, bounce, angle, now, {
+                scale: 1.15,
+                isInvisible: false,
+                isGrace: false
+            });
+        });
+        shopAnimRaf = requestAnimationFrame(tick);
+    };
+    shopAnimRaf = requestAnimationFrame(tick);
+}
+
+function stopShopPreviewLoop() {
+    if (shopAnimRaf !== null) {
+        cancelAnimationFrame(shopAnimRaf);
+        shopAnimRaf = null;
+    }
+}
+
+function renderSkinsIntoGrid(gridEl) {
+    if (!gridEl) return;
+    gridEl.innerHTML = '';
+
+    SKINS.forEach(skin => {
+        const owned = ownedSkinsSet.has(skin.id);
+        const selected = selectedSkin === skin.id;
+        const canBuy = !owned && gemsBalance >= skin.price;
+
+        const card = document.createElement('div');
+        card.className = 'skin-card' + (owned ? ' owned' : '') + (selected ? ' selected' : '');
+
+        const preview = document.createElement('canvas');
+        preview.className = 'skin-preview-canvas';
+        preview.setAttribute('data-skin-id', skin.id);
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'skin-name';
+        nameEl.textContent = skin.name;
+
+        const condEl = document.createElement('div');
+        condEl.className = 'skin-cond';
+        condEl.textContent = owned ? 'Открыт' : skin.condText;
+
+        const btn = document.createElement('button');
+        btn.className = 'modal-btn skin-action-btn';
+        if (selected) {
+            btn.classList.add('selected-btn');
+            btn.textContent = '✓ Надето';
+            btn.disabled = true;
+        } else if (owned) {
+            btn.classList.add('equip-btn');
+            btn.textContent = 'Надеть';
+            btn.onclick = () => {
+                selectedSkin = skin.id;
+                if (window.sounds) window.sounds.playBuySound();
+                persistProgress();
+                renderShop();
+                renderWardrobe();
+            };
+        } else {
+            btn.textContent = `Купить • ${skin.price} 💎`;
+            btn.disabled = !canBuy;
+            btn.onclick = () => {
+                if (gemsBalance < skin.price || ownedSkinsSet.has(skin.id)) return;
+                gemsBalance -= skin.price;
+                ownedSkinsSet.add(skin.id);
+                selectedSkin = skin.id;
+                if (window.sounds) window.sounds.playBuySound();
+                persistProgress();
+                updateShopDot();
+                renderShop();
+                renderWardrobe();
+            };
+        }
+
+        card.appendChild(preview);
+        card.appendChild(nameEl);
+        card.appendChild(condEl);
+        card.appendChild(btn);
+        gridEl.appendChild(card);
+    });
+}
+
+function renderWardrobe() {
+    if (skinsGemsBalanceEl) skinsGemsBalanceEl.textContent = gemsBalance;
+    renderSkinsIntoGrid(wardrobeGridEl);
+}
+
+function renderShop() {
+    if (shopGemsBalanceEl) shopGemsBalanceEl.textContent = gemsBalance;
+    if (shopShieldCountEl) shopShieldCountEl.textContent = shieldCount;
+    if (buyShieldShopBtn) {
+        const isFull = shieldCount >= MAX_SHIELD_STOCK;
+        const canAfford = gemsBalance >= SHIELD_PRICE;
+        buyShieldShopBtn.disabled = isFull || !canAfford;
+        buyShieldShopBtn.textContent = isFull
+            ? `Максимум (${MAX_SHIELD_STOCK})`
+            : `Купить • ${SHIELD_PRICE} 💎`;
+    }
+    renderSkinsIntoGrid(skinsGridEl);
+}
+
+function openSkinsModal() {
+    if (!skinsModal || isAdvActive) return;
+    wasPausedBeforeSkins = isGamePaused;
+    isGamePaused = true;
+    if (window.YandexManager) window.YandexManager.gameplayStop();
+    renderWardrobe();
+    skinsModal.style.display = 'flex';
+    startShopPreviewLoop();
+}
+
+function closeSkinsModal() {
+    if (!skinsModal) return;
+    skinsModal.style.display = 'none';
+    const shopOpen = shopModal && shopModal.style.display === 'flex';
+    if (!shopOpen) stopShopPreviewLoop();
+    const otherOpen =
+        caughtModalShown ||
+        victoryModal.style.display === 'flex' ||
+        (levelsModal && levelsModal.style.display === 'flex') ||
+        (settingsModal && settingsModal.style.display === 'flex') ||
+        shopOpen ||
+        (buyShieldModal && buyShieldModal.style.display === 'flex');
+    if (!otherOpen) {
+        isGamePaused = wasPausedBeforeSkins;
+        if (!isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
+    }
+    updateShopDot();
+}
+
+function openShopModal() {
+    if (!shopModal || isAdvActive) return;
+    wasPausedBeforeShop = isGamePaused;
+    isGamePaused = true;
+    if (window.YandexManager) window.YandexManager.gameplayStop();
+    renderShop();
+    shopModal.style.display = 'flex';
+    startShopPreviewLoop();
+}
+
+function closeShopModal() {
+    if (!shopModal) return;
+    shopModal.style.display = 'none';
+    const skinsOpen = skinsModal && skinsModal.style.display === 'flex';
+    if (!skinsOpen) stopShopPreviewLoop();
+    const otherOpen =
+        caughtModalShown ||
+        victoryModal.style.display === 'flex' ||
+        (levelsModal && levelsModal.style.display === 'flex') ||
+        (settingsModal && settingsModal.style.display === 'flex') ||
+        skinsOpen ||
+        (buyShieldModal && buyShieldModal.style.display === 'flex');
+    if (!otherOpen) {
+        isGamePaused = wasPausedBeforeShop;
+        if (!isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
+    }
+    updateShopDot();
+    updateShieldHudButton();
+}
+
+function activateShieldFromStock() {
+    if (shieldEnabled && shieldActive) return false;
+    if (shieldCount <= 0) return false;
+    shieldCount--;
+    shieldEnabled = true;
+    shieldActive = true;
+    if (window.sounds) window.sounds.playShieldActivateSound();
+    spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, '#38bdf8', 18);
+    persistProgress();
+    updateShieldHudButton();
+    return true;
+}
+
+function openBuyShieldModal() {
+    if (!buyShieldModal || isAdvActive || isGamePaused) return;
+    wasPausedBeforeBuyShield = isGamePaused;
+    isGamePaused = true;
+    if (window.YandexManager) window.YandexManager.gameplayStop();
+    const canAfford = gemsBalance >= SHIELD_PRICE;
+    if (buyShieldSubtitleEl) {
+        buyShieldSubtitleEl.textContent = canAfford
+            ? `Стоимость: ${SHIELD_PRICE} 💎 (У вас: ${gemsBalance} 💎)`
+            : `Недостаточно кристаллов: нужно ${SHIELD_PRICE} 💎 (У вас: ${gemsBalance} 💎)`;
+    }
+    if (confirmBuyShieldBtn) {
+        confirmBuyShieldBtn.disabled = !canAfford;
+        confirmBuyShieldBtn.textContent = canAfford ? `Купить за ${SHIELD_PRICE} 💎` : `Нужно ${SHIELD_PRICE} 💎`;
+    }
+    buyShieldModal.style.display = 'flex';
+}
+
+function closeBuyShieldModal() {
+    if (!buyShieldModal) return;
+    buyShieldModal.style.display = 'none';
+    const otherOpen =
+        caughtModalShown ||
+        victoryModal.style.display === 'flex' ||
+        (levelsModal && levelsModal.style.display === 'flex') ||
+        (settingsModal && settingsModal.style.display === 'flex') ||
+        (shopModal && shopModal.style.display === 'flex');
+    if (!otherOpen) {
+        isGamePaused = wasPausedBeforeBuyShield;
+        if (!isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
+    }
+    updateShieldHudButton();
+}
+
+function tryUseOrBuyShield() {
+    if (isAdvActive) return;
+    if (caughtModalShown || victoryModal.style.display === 'flex') return;
+    if (shopModal && shopModal.style.display === 'flex') return;
+    if (levelsModal && levelsModal.style.display === 'flex') return;
+    if (settingsModal && settingsModal.style.display === 'flex') return;
+    if (buyShieldModal && buyShieldModal.style.display === 'flex') return;
+    if (shieldEnabled && shieldActive) return;
+    if (shieldGrace > 0) return;
+
+    if (shieldCount > 0) {
+        activateShieldFromStock();
+    } else {
+        openBuyShieldModal();
+    }
+}
+
+if (skinsBtn) skinsBtn.onclick = openSkinsModal;
+if (closeSkinsBtn) closeSkinsBtn.onclick = closeSkinsModal;
+if (skinsModal) {
+    skinsModal.addEventListener('click', (e) => {
+        if (e.target === skinsModal) closeSkinsModal();
+    });
+}
+if (shopBtn) shopBtn.onclick = openShopModal;
+if (victoryShopBtn) victoryShopBtn.onclick = openShopModal;
+if (closeShopBtn) closeShopBtn.onclick = closeShopModal;
+if (shopModal) {
+    shopModal.addEventListener('click', (e) => {
+        if (e.target === shopModal) closeShopModal();
+    });
+}
+if (buyShieldShopBtn) {
+    buyShieldShopBtn.onclick = () => {
+        if (shieldCount >= MAX_SHIELD_STOCK || gemsBalance < SHIELD_PRICE) return;
+        gemsBalance -= SHIELD_PRICE;
+        shieldCount++;
+        if (window.sounds) window.sounds.playBuySound();
+        persistProgress();
+        updateShopDot();
+        updateShieldHudButton();
+        renderShop();
+    };
+}
+if (shieldHudBtn) {
+    shieldHudBtn.onclick = (e) => {
+        e.stopPropagation();
+        tryUseOrBuyShield();
+    };
+}
+if (cancelBuyShieldBtn) cancelBuyShieldBtn.onclick = closeBuyShieldModal;
+if (buyShieldModal) {
+    buyShieldModal.addEventListener('click', (e) => {
+        if (e.target === buyShieldModal) closeBuyShieldModal();
+    });
+}
+if (confirmBuyShieldBtn) {
+    confirmBuyShieldBtn.onclick = () => {
+        if (gemsBalance < SHIELD_PRICE) return;
+        gemsBalance -= SHIELD_PRICE;
+        shieldCount++;
+        if (window.sounds) window.sounds.playBuySound();
+        persistProgress();
+        updateShopDot();
+        closeBuyShieldModal();
+        activateShieldFromStock();
+    };
+}
+
 // Рестарт текущего уровня
 restartBtn.onclick = function() {
     setupLevel(currentLevelIndex);
 };
 
 // Звук
+const SVG_SOUND_ON = '<svg class="hud-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>';
+const SVG_SOUND_OFF = '<svg class="hud-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
 function updateSoundButtonsUI(isEnabled) {
-    if (soundBtn) soundBtn.textContent = isEnabled ? '🔊' : '🔇';
+    if (soundBtn) soundBtn.innerHTML = isEnabled ? SVG_SOUND_ON : SVG_SOUND_OFF;
     if (settingsSoundBtn) settingsSoundBtn.textContent = isEnabled ? '🔊 Звук: Вкл' : '🔇 Звук: Выкл';
 }
+if (soundBtn) updateSoundButtonsUI(window.sounds ? window.sounds.enabled : true);
 
-soundBtn.onclick = function() {
-    if (window.sounds) {
-        updateSoundButtonsUI(window.sounds.toggle());
-    }
-};
+if (soundBtn) {
+    soundBtn.onclick = function() {
+        if (window.sounds) {
+            updateSoundButtonsUI(window.sounds.toggle());
+        }
+    };
+}
 
 // Настройки и сброс прогресса
 let resetConfirmTimer = null;
@@ -513,7 +1071,7 @@ function closeSettingsModal() {
     if (!settingsModal) return;
     settingsModal.style.display = 'none';
     resetConfirmState();
-    if (!caughtModalShown && victoryModal.style.display !== 'flex' && (!levelsModal || levelsModal.style.display !== 'flex')) {
+    if (!caughtModalShown && victoryModal.style.display !== 'flex' && (!levelsModal || levelsModal.style.display !== 'flex') && (!shopModal || shopModal.style.display !== 'flex') && (!buyShieldModal || buyShieldModal.style.display !== 'flex')) {
         isGamePaused = wasPausedBeforeLevels;
         if (!isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
     }
@@ -542,9 +1100,17 @@ if (resetProgressBtn) {
         resetConfirmState();
         unlockedLevel = 0;
         cleanLevelsSet.clear();
+        gemsBalance = 0;
+        claimedGemLevelsSet.clear();
+        ownedSkinsSet.clear();
+        ownedSkinsSet.add('knight');
+        selectedSkin = 'knight';
+        shieldCount = 0;
         if (window.YandexManager && typeof window.YandexManager.resetProgress === 'function') {
             window.YandexManager.resetProgress();
         }
+        updateShopDot();
+        updateShieldHudButton();
         if (settingsModal) settingsModal.style.display = 'none';
         setupLevel(0);
     };
@@ -796,6 +1362,9 @@ window.addEventListener('keydown', e => {
     keys[e.code] = true;
     keys[e.key.toLowerCase()] = true;
     if (window.sounds) window.sounds.init();
+    if (e.code === 'KeyE' || e.code === 'KeyQ') {
+        tryUseOrBuyShield();
+    }
 });
 window.addEventListener('keyup', e => {
     keys[e.code] = false;
@@ -1810,219 +2379,401 @@ function drawDoor(door, timeNow) {
 
 }
 
+// Отрисовка героя по выбранному скину (используется и в игре, и в превью магазина)
+function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
+    const scale = opts.scale || 1;
+    const isInvis = Boolean(opts.isInvisible);
+    const isGrace = Boolean(opts.isGrace);
+    const skin = skinId || 'knight';
+    const b = Math.abs(Math.sin(bounce)) * 3.5;
+
+    c.save();
+    c.translate(px, py - b * (opts.inGame ? 1 : 0.6));
+    if (scale !== 1) c.scale(scale, scale);
+
+    // 1. Тень под героем
+    c.save();
+    c.beginPath();
+    c.ellipse(0, b * (opts.inGame ? 1 : 0.6) + 6, 16, 9, 0, 0, Math.PI * 2);
+    c.fillStyle = (isInvis || skin === 'ghost') ? 'rgba(56, 189, 248, 0.24)' : 'rgba(0, 0, 0, 0.45)';
+    c.fill();
+    c.restore();
+
+    // 2. Прозрачность (невидимость, неуязвимость или облик Призрака)
+    if (isInvis) {
+        c.globalAlpha = 0.35 + Math.abs(Math.sin(timeNow * 0.005)) * 0.25;
+    } else if (isGrace) {
+        c.globalAlpha = 0.45 + Math.abs(Math.sin(timeNow * 0.02)) * 0.4;
+    } else if (skin === 'ghost') {
+        c.globalAlpha = 0.78 + Math.sin(timeNow * 0.004) * 0.1;
+    }
+
+    // 3. Поворот в сторону движения
+    c.rotate(angle);
+
+    // === СКИН: ПРИЗРАК ===
+    if (skin === 'ghost') {
+        const wave = Math.sin(bounce * 1.6) * 3;
+        const tailGrad = c.createRadialGradient(2, 0, 2, -6, 0, 20);
+        tailGrad.addColorStop(0, '#ecfeff');
+        tailGrad.addColorStop(0.45, '#22d3ee');
+        tailGrad.addColorStop(1, 'rgba(8, 145, 178, 0.05)');
+        c.beginPath();
+        c.moveTo(11, -7);
+        c.quadraticCurveTo(15, 0, 11, 7);
+        c.quadraticCurveTo(0, 12, -10, 9 + wave * 0.4);
+        c.quadraticCurveTo(-20 + wave, 4, -22, wave);
+        c.quadraticCurveTo(-18 - wave, -5, -10, -9 - wave * 0.3);
+        c.quadraticCurveTo(0, -12, 11, -7);
+        c.closePath();
+        c.fillStyle = tailGrad;
+        c.fill();
+        c.strokeStyle = 'rgba(165, 243, 252, 0.75)';
+        c.lineWidth = 1.4;
+        c.stroke();
+
+        // Светящиеся глаза
+        c.fillStyle = '#083344';
+        c.beginPath();
+        c.ellipse(5, -4, 2.2, 1.8, 0, 0, Math.PI * 2);
+        c.ellipse(5, 4, 2.2, 1.8, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = '#a5f3fc';
+        c.beginPath();
+        c.arc(5.5, -4, 0.9, 0, Math.PI * 2);
+        c.arc(5.5, 4, 0.9, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+        return;
+    }
+
+    // === СКИН: РАЗБОЙНИК ===
+    if (skin === 'rogue') {
+        const capeWave = Math.sin(bounce * 1.6) * 3;
+        // Плащ
+        c.beginPath();
+        c.moveTo(-5, -10);
+        c.quadraticCurveTo(-20 + capeWave, 0, -5, 10);
+        c.closePath();
+        c.fillStyle = isInvis ? '#0284c7' : '#064e3b';
+        c.fill();
+        c.strokeStyle = isInvis ? '#38bdf8' : '#10b981';
+        c.lineWidth = 1.2;
+        c.stroke();
+
+        // Два кинжала по бокам
+        [-1, 1].forEach(side => {
+            c.save();
+            c.translate(4, side * 12);
+            c.rotate(side * -0.18);
+            c.beginPath();
+            c.moveTo(-2, -1.8);
+            c.lineTo(13, 0);
+            c.lineTo(-2, 1.8);
+            c.closePath();
+            c.fillStyle = isInvis ? '#bae6fd' : '#e2e8f0';
+            c.fill();
+            c.strokeStyle = '#334155';
+            c.lineWidth = 0.8;
+            c.stroke();
+            c.fillStyle = '#0f172a';
+            c.fillRect(-5, -1.4, 3, 2.8);
+            c.restore();
+        });
+
+        // Капюшон
+        const hoodGrad = c.createRadialGradient(-2, 0, 2, 0, 0, 12);
+        hoodGrad.addColorStop(0, isInvis ? '#7dd3fc' : '#047857');
+        hoodGrad.addColorStop(0.75, isInvis ? '#0369a1' : '#065f46');
+        hoodGrad.addColorStop(1, '#022c22');
+        c.beginPath();
+        c.moveTo(-12, 0);
+        c.quadraticCurveTo(-6, -12, 9, -8);
+        c.lineTo(12, 0);
+        c.lineTo(9, 8);
+        c.quadraticCurveTo(-6, 12, -12, 0);
+        c.closePath();
+        c.fillStyle = hoodGrad;
+        c.fill();
+        c.strokeStyle = isInvis ? '#bae6fd' : '#022c22';
+        c.lineWidth = 1.6;
+        c.stroke();
+
+        // Тёмное лицо и блестящие глаза
+        c.beginPath();
+        c.ellipse(6, 0, 4, 5.5, 0, 0, Math.PI * 2);
+        c.fillStyle = '#0f172a';
+        c.fill();
+        c.fillStyle = '#34d399';
+        c.beginPath();
+        c.arc(7, -2.5, 1.1, 0, Math.PI * 2);
+        c.arc(7, 2.5, 1.1, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+        return;
+    }
+
+    // === СКИН: МАГ ===
+    if (skin === 'mage') {
+        const capeWave = Math.sin(bounce * 1.4) * 2.5;
+        // Мантия
+        c.beginPath();
+        c.arc(0, 0, 12.5, 0, Math.PI * 2);
+        c.fillStyle = isInvis ? '#0284c7' : '#1d4ed8';
+        c.fill();
+        c.strokeStyle = isInvis ? '#7dd3fc' : '#fbbf24';
+        c.lineWidth = 1.6;
+        c.stroke();
+
+        // Посох со светящимся кристаллом
+        c.save();
+        c.translate(3, 13);
+        c.strokeStyle = '#78350f';
+        c.lineWidth = 3;
+        c.beginPath();
+        c.moveTo(-10, 0);
+        c.lineTo(18, 0);
+        c.stroke();
+        const orbPulse = 4 + Math.sin(timeNow * 0.008) * 1.1;
+        c.beginPath();
+        c.arc(20, 0, orbPulse, 0, Math.PI * 2);
+        c.fillStyle = '#7dd3fc';
+        c.shadowColor = '#38bdf8';
+        c.shadowBlur = 10;
+        c.fill();
+        c.restore();
+
+        // Поля остроконечной шляпы
+        c.beginPath();
+        c.arc(0, 0, 11, 0, Math.PI * 2);
+        c.fillStyle = isInvis ? '#0369a1' : '#1e3a8a';
+        c.fill();
+        c.strokeStyle = '#fbbf24';
+        c.lineWidth = 1.4;
+        c.stroke();
+
+        // Остроконечный верх шляпы, загнутый назад
+        c.beginPath();
+        c.moveTo(4, -5);
+        c.quadraticCurveTo(-10, -4 + capeWave * 0.5, -18, capeWave * 0.8);
+        c.quadraticCurveTo(-10, 5 + capeWave * 0.5, 4, 5);
+        c.closePath();
+        c.fillStyle = isInvis ? '#0284c7' : '#2563eb';
+        c.fill();
+        c.strokeStyle = '#60a5fa';
+        c.lineWidth = 1;
+        c.stroke();
+
+        // Звёздочка-пряжка
+        c.fillStyle = '#fde047';
+        c.beginPath();
+        c.arc(4, 0, 2, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+        return;
+    }
+
+    // === СКИНЫ: РЫЦАРЬ / ЗОЛОТОЙ РЫЦАРЬ ===
+    const isGold = skin === 'golden' && !isInvis;
+    const isBlueGhost = isInvis;
+
+    // 4. Развевающийся плащ
+    const capeWave = Math.sin(bounce * 1.5) * 3;
+    c.beginPath();
+    c.moveTo(-6, -9);
+    c.quadraticCurveTo(-19 + capeWave, 0, -6, 9);
+    c.closePath();
+    c.fillStyle = isBlueGhost ? '#0284c7' : (isGold ? '#1d4ed8' : '#991b1b');
+    c.fill();
+    c.strokeStyle = isBlueGhost ? '#38bdf8' : (isGold ? '#fbbf24' : '#7f1d1d');
+    c.lineWidth = 1.2;
+    c.stroke();
+
+    // 5. Наплечники
+    [-1, 1].forEach(side => {
+        const y0 = side < 0 ? -15 : 7;
+        const y1 = side < 0 ? -7 : 15;
+        const pGrad = c.createLinearGradient(-4, y0, 6, y1);
+        if (isBlueGhost) {
+            pGrad.addColorStop(0, '#bae6fd');
+            pGrad.addColorStop(0.5, '#38bdf8');
+            pGrad.addColorStop(1, '#0369a1');
+        } else if (isGold) {
+            pGrad.addColorStop(0, '#fef9c3');
+            pGrad.addColorStop(0.5, '#f59e0b');
+            pGrad.addColorStop(1, '#92400e');
+        } else {
+            pGrad.addColorStop(0, '#f1f5f9');
+            pGrad.addColorStop(0.5, '#64748b');
+            pGrad.addColorStop(1, '#334155');
+        }
+        c.beginPath();
+        c.ellipse(0, side * 12, 6.5, 4.5, side * 0.2, 0, Math.PI * 2);
+        c.fillStyle = pGrad;
+        c.fill();
+        c.strokeStyle = isBlueGhost ? '#7dd3fc' : (isGold ? '#78350f' : '#1e293b');
+        c.lineWidth = 1.2;
+        c.stroke();
+    });
+
+    // 6. Щит (в левой руке)
+    c.save();
+    c.translate(4, -14);
+    c.beginPath();
+    c.moveTo(-6, -6);
+    c.lineTo(10, -5);
+    c.lineTo(16, 0);
+    c.lineTo(10, 5);
+    c.lineTo(-6, 6);
+    c.closePath();
+    const shieldGrad = c.createLinearGradient(-6, -6, 16, 6);
+    shieldGrad.addColorStop(0, isBlueGhost ? '#0369a1' : (isGold ? '#b45309' : '#1e3a8a'));
+    shieldGrad.addColorStop(1, isBlueGhost ? '#0c4a6e' : (isGold ? '#78350f' : '#1e1b4b'));
+    c.fillStyle = shieldGrad;
+    c.fill();
+    c.strokeStyle = isBlueGhost ? '#38bdf8' : '#fbbf24';
+    c.lineWidth = 1.8;
+    c.stroke();
+    c.strokeStyle = isBlueGhost ? '#bae6fd' : '#fde047';
+    c.lineWidth = 1.6;
+    c.beginPath();
+    c.moveTo(0, -4);
+    c.lineTo(11, 0);
+    c.moveTo(5, -3);
+    c.lineTo(5, 3);
+    c.stroke();
+    c.restore();
+
+    // 7. Меч (в правой руке)
+    c.save();
+    c.translate(3, 13);
+    const bladeGrad = c.createLinearGradient(0, -2, 23, 2);
+    bladeGrad.addColorStop(0, '#ffffff');
+    bladeGrad.addColorStop(0.4, isBlueGhost ? '#7dd3fc' : (isGold ? '#fef08a' : '#cbd5e1'));
+    bladeGrad.addColorStop(1, isBlueGhost ? '#0284c7' : (isGold ? '#f59e0b' : '#64748b'));
+    c.beginPath();
+    c.moveTo(-1, -2.2);
+    c.lineTo(20, -1.3);
+    c.lineTo(25, 0);
+    c.lineTo(20, 1.3);
+    c.lineTo(-1, 2.2);
+    c.closePath();
+    c.fillStyle = bladeGrad;
+    c.fill();
+    c.strokeStyle = isBlueGhost ? '#bae6fd' : (isGold ? '#b45309' : '#475569');
+    c.lineWidth = 0.8;
+    c.stroke();
+    c.fillStyle = isBlueGhost ? '#7dd3fc' : '#fbbf24';
+    c.fillRect(-2, -6, 2.8, 12);
+    c.strokeStyle = isBlueGhost ? '#0284c7' : '#92400e';
+    c.lineWidth = 0.8;
+    c.strokeRect(-2, -6, 2.8, 12);
+    c.fillStyle = '#78350f';
+    c.fillRect(-7, -1.3, 5, 2.6);
+    c.beginPath();
+    c.arc(-8, 0, 2, 0, Math.PI * 2);
+    c.fillStyle = isBlueGhost ? '#bae6fd' : '#f59e0b';
+    c.fill();
+    c.restore();
+
+    // 8. Шлем
+    const helmGrad = c.createRadialGradient(-3, -2, 2, 0, 0, 12);
+    if (isBlueGhost) {
+        helmGrad.addColorStop(0, '#f0f9ff');
+        helmGrad.addColorStop(0.35, '#7dd3fc');
+        helmGrad.addColorStop(0.85, '#0284c7');
+        helmGrad.addColorStop(1, '#0c4a6e');
+    } else if (isGold) {
+        helmGrad.addColorStop(0, '#fefce8');
+        helmGrad.addColorStop(0.35, '#fde047');
+        helmGrad.addColorStop(0.85, '#d97706');
+        helmGrad.addColorStop(1, '#78350f');
+    } else {
+        helmGrad.addColorStop(0, '#f8fafc');
+        helmGrad.addColorStop(0.35, '#94a3b8');
+        helmGrad.addColorStop(0.85, '#475569');
+        helmGrad.addColorStop(1, '#1e293b');
+    }
+    c.beginPath();
+    c.arc(0, 0, 11.5, 0, Math.PI * 2);
+    c.fillStyle = helmGrad;
+    c.fill();
+    c.strokeStyle = isBlueGhost ? '#38bdf8' : (isGold ? '#78350f' : '#0f172a');
+    c.lineWidth = 1.8;
+    c.stroke();
+
+    // Забрало
+    c.beginPath();
+    c.moveTo(3, -9.5);
+    c.lineTo(13, 0);
+    c.lineTo(3, 9.5);
+    c.closePath();
+    const visorGrad = c.createLinearGradient(3, -9.5, 13, 0);
+    visorGrad.addColorStop(0, isBlueGhost ? '#bae6fd' : (isGold ? '#fef08a' : '#cbd5e1'));
+    visorGrad.addColorStop(1, isBlueGhost ? '#0284c7' : (isGold ? '#b45309' : '#334155'));
+    c.fillStyle = visorGrad;
+    c.fill();
+    c.strokeStyle = isBlueGhost ? '#7dd3fc' : (isGold ? '#78350f' : '#0f172a');
+    c.lineWidth = 1.4;
+    c.stroke();
+
+    c.strokeStyle = isBlueGhost ? '#0369a1' : '#0f172a';
+    c.lineWidth = 1.3;
+    c.beginPath();
+    c.moveTo(6, -4.5); c.lineTo(9.5, -2);
+    c.moveTo(7, 0); c.lineTo(11, 0);
+    c.moveTo(6, 4.5); c.lineTo(9.5, 2);
+    c.stroke();
+
+    // Крепление на макушке
+    c.beginPath();
+    c.arc(0, 0, 3.5, 0, Math.PI * 2);
+    c.fillStyle = isBlueGhost ? '#7dd3fc' : (isGold ? '#fef08a' : '#fbbf24');
+    c.fill();
+    c.strokeStyle = isBlueGhost ? '#0284c7' : '#b45309';
+    c.lineWidth = 1;
+    c.stroke();
+
+    // 10. Перо (султан)
+    const featherSway = Math.sin(bounce * 1.5) * 2.5;
+    c.save();
+    c.beginPath();
+    c.moveTo(0, 0);
+    c.bezierCurveTo(-9, -10 + featherSway, -20, -7 + featherSway, -24, featherSway);
+    c.bezierCurveTo(-20, 7 + featherSway, -9, 10 + featherSway, 0, 0);
+    c.fillStyle = isBlueGhost ? '#0284c7' : (isGold ? '#1e40af' : '#991b1b');
+    c.fill();
+
+    c.beginPath();
+    c.moveTo(0, 0);
+    c.bezierCurveTo(-7, -7 + featherSway, -17, -4 + featherSway, -21, featherSway);
+    c.bezierCurveTo(-17, 4 + featherSway, -7, 7 + featherSway, 0, 0);
+    c.fillStyle = isBlueGhost ? '#38bdf8' : (isGold ? '#3b82f6' : '#ef4444');
+    c.fill();
+
+    c.strokeStyle = isBlueGhost ? '#bae6fd' : (isGold ? '#93c5fd' : '#fca5a5');
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.moveTo(0, 0);
+    c.quadraticCurveTo(-10, -3 + featherSway, -18, featherSway);
+    c.moveTo(0, 0);
+    c.quadraticCurveTo(-9, 3 + featherSway, -16, 2 + featherSway);
+    c.stroke();
+    c.restore();
+
+    c.restore();
+}
+
 function drawPlayer(px, py, bounce) {
     const b = Math.abs(Math.sin(bounce)) * 3.5;
     const isGhost = playerInvisible;
+    drawHeroSprite(ctx, selectedSkin, px, py, bounce, player.angle, performance.now(), {
+        inGame: true,
+        isInvisible: isGhost,
+        isGrace: !isGhost && shieldGrace > 0
+    });
 
-    ctx.save();
-    ctx.translate(px, py - b);
-
-    // 1. Тень под воином (остается горизонтальной на полу)
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(0, b + 6, 16, 9, 0, 0, Math.PI * 2);
-    ctx.fillStyle = isGhost ? 'rgba(56, 189, 248, 0.22)' : 'rgba(0, 0, 0, 0.45)';
-    ctx.fill();
-    ctx.restore();
-
-    // 2. Режим невидимости (призрачное мерцание) или укрытие в тени
-    if (isGhost) {
-        const pulse = 0.35 + Math.abs(Math.sin(performance.now() * 0.005)) * 0.25;
-        ctx.globalAlpha = pulse;
-    } else if (shieldGrace > 0) {
-        // Неуязвимость после поломки щита: частое мигание
-        ctx.globalAlpha = 0.45 + Math.abs(Math.sin(performance.now() * 0.02)) * 0.4;
-    }
-
-    // 3. Поворот воина в сторону движения
-    ctx.rotate(player.angle);
-
-    // 4. Развевающийся плащ за спиной
-    const capeWave = Math.sin(bounce * 1.5) * 3;
-    ctx.beginPath();
-    ctx.moveTo(-6, -9);
-    ctx.quadraticCurveTo(-19 + capeWave, 0, -6, 9);
-    ctx.closePath();
-    ctx.fillStyle = isGhost ? '#0284c7' : '#991b1b';
-    ctx.fill();
-    ctx.strokeStyle = isGhost ? '#38bdf8' : '#7f1d1d';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    // 5. Стальные наплечники (Pauldrons)
-    // Левый наплечник (со стороны щита)
-    const pGradL = ctx.createLinearGradient(-4, -15, 6, -7);
-    pGradL.addColorStop(0, isGhost ? '#bae6fd' : '#f1f5f9');
-    pGradL.addColorStop(0.5, isGhost ? '#38bdf8' : '#64748b');
-    pGradL.addColorStop(1, isGhost ? '#0369a1' : '#334155');
-    ctx.beginPath();
-    ctx.ellipse(0, -12, 6.5, 4.5, -0.2, 0, Math.PI * 2);
-    ctx.fillStyle = pGradL;
-    ctx.fill();
-    ctx.strokeStyle = isGhost ? '#7dd3fc' : '#1e293b';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    // Правый наплечник (со стороны меча)
-    const pGradR = ctx.createLinearGradient(-4, 7, 6, 15);
-    pGradR.addColorStop(0, isGhost ? '#bae6fd' : '#f1f5f9');
-    pGradR.addColorStop(0.5, isGhost ? '#38bdf8' : '#64748b');
-    pGradR.addColorStop(1, isGhost ? '#0369a1' : '#334155');
-    ctx.beginPath();
-    ctx.ellipse(0, 12, 6.5, 4.5, 0.2, 0, Math.PI * 2);
-    ctx.fillStyle = pGradR;
-    ctx.fill();
-    ctx.strokeStyle = isGhost ? '#7dd3fc' : '#1e293b';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    // 6. РЫЦАРСКИЙ ЩИТ (в левой руке)
-    ctx.save();
-    ctx.translate(4, -14);
-    ctx.beginPath();
-    ctx.moveTo(-6, -6);
-    ctx.lineTo(10, -5);
-    ctx.lineTo(16, 0); // остриё щита
-    ctx.lineTo(10, 5);
-    ctx.lineTo(-6, 6);
-    ctx.closePath();
-    const shieldGrad = ctx.createLinearGradient(-6, -6, 16, 6);
-    shieldGrad.addColorStop(0, isGhost ? '#0369a1' : '#1e3a8a');
-    shieldGrad.addColorStop(1, isGhost ? '#0c4a6e' : '#1e1b4b');
-    ctx.fillStyle = shieldGrad;
-    ctx.fill();
-    // Золотой кант щита
-    ctx.strokeStyle = isGhost ? '#38bdf8' : '#fbbf24';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-    // Золотой крест на щите
-    ctx.strokeStyle = isGhost ? '#bae6fd' : '#fde047';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(0, -4);
-    ctx.lineTo(11, 0);
-    ctx.moveTo(5, -3);
-    ctx.lineTo(5, 3);
-    ctx.stroke();
-    ctx.restore();
-
-    // 7. СТАЛЬНОЙ МЕЧ (в правой руке)
-    ctx.save();
-    ctx.translate(3, 13);
-    // Клинок из полированной стали
-    const bladeGrad = ctx.createLinearGradient(0, -2, 23, 2);
-    bladeGrad.addColorStop(0, '#ffffff');
-    bladeGrad.addColorStop(0.4, isGhost ? '#7dd3fc' : '#cbd5e1');
-    bladeGrad.addColorStop(1, isGhost ? '#0284c7' : '#64748b');
-    ctx.beginPath();
-    ctx.moveTo(-1, -2.2);
-    ctx.lineTo(20, -1.3);
-    ctx.lineTo(25, 0); // остриё меча
-    ctx.lineTo(20, 1.3);
-    ctx.lineTo(-1, 2.2);
-    ctx.closePath();
-    ctx.fillStyle = bladeGrad;
-    ctx.fill();
-    ctx.strokeStyle = isGhost ? '#bae6fd' : '#475569';
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    // Золотая гарда (крестовина)
-    ctx.fillStyle = isGhost ? '#7dd3fc' : '#fbbf24';
-    ctx.fillRect(-2, -6, 2.8, 12);
-    ctx.strokeStyle = isGhost ? '#0284c7' : '#92400e';
-    ctx.lineWidth = 0.8;
-    ctx.strokeRect(-2, -6, 2.8, 12);
-    // Рукоять и золотое яблоко (поммель)
-    ctx.fillStyle = '#78350f';
-    ctx.fillRect(-7, -1.3, 5, 2.6);
-    ctx.beginPath();
-    ctx.arc(-8, 0, 2, 0, Math.PI * 2);
-    ctx.fillStyle = isGhost ? '#bae6fd' : '#f59e0b';
-    ctx.fill();
-    ctx.restore();
-
-    // 8. РЫЦАРСКИЙ ШЛЕМ (как на фото)
-    // Металлический купол шлема с полированным градиентом
-    const helmGrad = ctx.createRadialGradient(-3, -2, 2, 0, 0, 12);
-    helmGrad.addColorStop(0, isGhost ? '#f0f9ff' : '#f8fafc');
-    helmGrad.addColorStop(0.35, isGhost ? '#7dd3fc' : '#94a3b8');
-    helmGrad.addColorStop(0.85, isGhost ? '#0284c7' : '#475569');
-    helmGrad.addColorStop(1, isGhost ? '#0c4a6e' : '#1e293b');
-
-    ctx.beginPath();
-    ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
-    ctx.fillStyle = helmGrad;
-    ctx.fill();
-    ctx.strokeStyle = isGhost ? '#38bdf8' : '#0f172a';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-
-    // Заострённое забрало (Visor)
-    ctx.beginPath();
-    ctx.moveTo(3, -9.5);
-    ctx.lineTo(13, 0); // нос забрала
-    ctx.lineTo(3, 9.5);
-    ctx.closePath();
-    const visorGrad = ctx.createLinearGradient(3, -9.5, 13, 0);
-    visorGrad.addColorStop(0, isGhost ? '#bae6fd' : '#cbd5e1');
-    visorGrad.addColorStop(1, isGhost ? '#0284c7' : '#334155');
-    ctx.fillStyle = visorGrad;
-    ctx.fill();
-    ctx.strokeStyle = isGhost ? '#7dd3fc' : '#0f172a';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    // Вертикальные прорези забрала (дыхательные щели как на референсе!)
-    ctx.strokeStyle = isGhost ? '#0369a1' : '#0f172a';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(6, -4.5); ctx.lineTo(9.5, -2);
-    ctx.moveTo(7, 0); ctx.lineTo(11, 0);
-    ctx.moveTo(6, 4.5); ctx.lineTo(9.5, 2);
-    ctx.stroke();
-
-    // 9. ЛАТУННОЕ КРЕПЛЕНИЕ НА МАКУШКЕ (как на фото)
-    ctx.beginPath();
-    ctx.arc(0, 0, 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = isGhost ? '#7dd3fc' : '#fbbf24';
-    ctx.fill();
-    ctx.strokeStyle = isGhost ? '#0284c7' : '#b45309';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // 10. РОСКОШНОЕ КРАСНОЕ ПЕРО (Султан из перьев, струящийся назад)
-    const featherSway = Math.sin(bounce * 1.5) * 2.5;
-    ctx.save();
-    // Нижний бархатно-бордовый слой
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.bezierCurveTo(-9, -10 + featherSway, -20, -7 + featherSway, -24, featherSway);
-    ctx.bezierCurveTo(-20, 7 + featherSway, -9, 10 + featherSway, 0, 0);
-    ctx.fillStyle = isGhost ? '#0284c7' : '#991b1b';
-    ctx.fill();
-
-    // Средний яркий алый слой
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.bezierCurveTo(-7, -7 + featherSway, -17, -4 + featherSway, -21, featherSway);
-    ctx.bezierCurveTo(-17, 4 + featherSway, -7, 7 + featherSway, 0, 0);
-    ctx.fillStyle = isGhost ? '#38bdf8' : '#ef4444';
-    ctx.fill();
-
-    // Верхние тонкие волокна и блики перьев
-    ctx.strokeStyle = isGhost ? '#bae6fd' : '#fca5a5';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(-10, -3 + featherSway, -18, featherSway);
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(-9, 3 + featherSway, -16, 2 + featherSway);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.restore();
-
-    // 11. Таймер невидимости над героем
+    // Таймер невидимости над героем
     if (isGhost && invisibilityTimer > 0) {
         ctx.save();
         ctx.globalAlpha = 0.95;
@@ -2034,7 +2785,6 @@ function drawPlayer(px, py, bounce) {
         ctx.shadowBlur = 8;
         ctx.fillText(`👁 ${Math.ceil(invisibilityTimer)}с`, px, py - b - 20);
         ctx.restore();
-
     }
 }
 
@@ -2652,40 +3402,9 @@ function drawShieldAura(px, py, timeNow) {
     ctx.restore();
 }
 
-// Индикатор щита в левом нижнем углу
+// Индикатор щита теперь вынесен в интерактивную кнопку #shieldHudBtn
 function drawShieldHud() {
-    if (!shieldEnabled) return;
-    let label, color, border;
-    if (shieldGrace > 0) {
-        label = `🛡 Неуязвим ${shieldGrace.toFixed(1)}с`;
-        color = '#ffffff';
-        border = 'rgba(255, 255, 255, 0.7)';
-    } else if (shieldActive) {
-        label = '🛡 Щит';
-        color = '#fde68a';
-        border = 'rgba(251, 191, 36, 0.8)';
-    } else {
-        label = '🛡 Щит сломан';
-        color = '#64748b';
-        border = 'rgba(100, 116, 139, 0.5)';
-    }
-    ctx.save();
-    ctx.font = 'bold 13px sans-serif';
-    const w = ctx.measureText(label).width + 20;
-    const x = 12;
-    const y = H - 40;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, 28, 8);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, x + 10, y + 14);
-    ctx.restore();
+    updateShieldHudButton();
 }
 
 function render() {
@@ -2872,6 +3591,8 @@ function gameLoop(now) {
 // СТАРТ ИГРЫ: УРОВЕНЬ -> ПЕРВЫЙ РЕНДЕР -> ИНИЦИАЛИЗАЦИЯ SDK И LoadingAPI.ready()
 // =======================================================
 setupLevel(unlockedLevel);
+updateShopDot();
+updateShieldHudButton();
 render();
 requestAnimationFrame(gameLoop);
 
@@ -2886,6 +3607,23 @@ if (window.YandexManager) {
                 if (Array.isArray(progress.cleanLevels)) {
                     progress.cleanLevels.forEach(lvlIdx => cleanLevelsSet.add(lvlIdx));
                 }
+                if (typeof progress.gemsBalance === 'number' && progress.gemsBalance > gemsBalance) {
+                    gemsBalance = progress.gemsBalance;
+                }
+                if (Array.isArray(progress.claimedGemLevels)) {
+                    progress.claimedGemLevels.forEach(lvlIdx => claimedGemLevelsSet.add(lvlIdx));
+                }
+                if (Array.isArray(progress.ownedSkins)) {
+                    progress.ownedSkins.forEach(skinId => ownedSkinsSet.add(skinId));
+                }
+                if (typeof progress.selectedSkin === 'string' && ownedSkinsSet.has(progress.selectedSkin)) {
+                    selectedSkin = progress.selectedSkin;
+                }
+                if (typeof progress.shieldCount === 'number' && progress.shieldCount > shieldCount) {
+                    shieldCount = progress.shieldCount;
+                }
+                updateShopDot();
+                updateShieldHudButton();
             });
         }
     });
