@@ -7,7 +7,7 @@
     <!-- Яндекс Игры SDK (по стандарту платформы /sdk.js с онлайн-резервом) -->
     <script src="/sdk.js" onerror="this.onerror=null;this.src='https://sdk.games.s3.yandex.net/sdk.js';"></script>
     <!-- Стили -->
-    <link rel="stylesheet" href="frontend/css/style.css?v=45">
+    <link rel="stylesheet" href="frontend/css/style.css?v=53">
 </head>
 <body>
 
@@ -165,7 +165,7 @@
             <div class="shop-shield-info">
                 <div class="shop-shield-icon">🛡️</div>
                 <div>
-                    <div class="shop-shield-title">Щит (запас: <span id="shopShieldCount">0</span> / 9)</div>
+                    <div class="shop-shield-title">Щит <span class="shop-shield-badge">×<span id="shopShieldCount">0</span></span></div>
                     <div class="shop-shield-desc">Спасает от 1 ошибки на уровне • 2 сек неуязвимости</div>
                 </div>
             </div>
@@ -236,29 +236,50 @@
         </div>
     </div>
 
-    <button class="shield-hud-btn empty" id="shieldHudBtn" title="Щит (E / Q)">
-        <span class="shield-orbit-ring"></span>
-        <span class="shield-inner-core">
-            <svg class="shield-hud-svg" viewBox="0 0 32 32" fill="none">
-                <defs>
-                    <linearGradient id="shieldFaceGrad" x1="6" y1="3" x2="26" y2="29" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stop-color="#38bdf8"/>
-                        <stop offset="50%" stop-color="#1d4ed8"/>
-                        <stop offset="100%" stop-color="#0f172a"/>
-                    </linearGradient>
-                    <linearGradient id="shieldRimGrad" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
-                        <stop offset="0%" stop-color="#fef08a"/>
-                        <stop offset="55%" stop-color="#f59e0b"/>
-                        <stop offset="100%" stop-color="#92400e"/>
-                    </linearGradient>
-                </defs>
-                <path d="M16 3L5 7.5V15.5C5 22.8 9.8 28.2 16 30C22.2 28.2 27 22.8 27 15.5V7.5L16 3Z" fill="url(#shieldFaceGrad)" stroke="url(#shieldRimGrad)" stroke-width="2.2" stroke-linejoin="round"/>
-                <path d="M16 6.2L8.2 9.4V15.2C8.2 20.6 11.7 24.8 16 26.4C20.3 24.8 23.8 20.6 23.8 15.2V9.4L16 6.2Z" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.28)" stroke-width="0.9"/>
-                <path d="M16 8.5V24M10.5 14.5H21.5" stroke="#fef08a" stroke-width="2" stroke-linecap="round" opacity="0.9"/>
-            </svg>
-        </span>
-        <span class="shield-charge-badge" id="shieldHudText">0</span>
-    </button>
+    <div class="ability-rail">
+        <button class="shield-hud-btn empty" id="shieldHudBtn" title="Щит (E / Q)">
+            <span class="shield-orbit-ring"></span>
+            <span class="shield-inner-core">
+                <svg class="shield-hud-svg" viewBox="0 0 32 32" fill="none">
+                    <defs>
+                        <linearGradient id="shieldFaceGrad" x1="6" y1="3" x2="26" y2="29" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#38bdf8"/>
+                            <stop offset="50%" stop-color="#1d4ed8"/>
+                            <stop offset="100%" stop-color="#0f172a"/>
+                        </linearGradient>
+                        <linearGradient id="shieldRimGrad" x1="4" y1="2" x2="28" y2="30" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#fef08a"/>
+                            <stop offset="55%" stop-color="#f59e0b"/>
+                            <stop offset="100%" stop-color="#92400e"/>
+                        </linearGradient>
+                    </defs>
+                    <path d="M16 3L5 7.5V15.5C5 22.8 9.8 28.2 16 30C22.2 28.2 27 22.8 27 15.5V7.5L16 3Z" fill="url(#shieldFaceGrad)" stroke="url(#shieldRimGrad)" stroke-width="2.2" stroke-linejoin="round"/>
+                    <path d="M16 6.2L8.2 9.4V15.2C8.2 20.6 11.7 24.8 16 26.4C20.3 24.8 23.8 20.6 23.8 15.2V9.4L16 6.2Z" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.28)" stroke-width="0.9"/>
+                    <path d="M16 8.5V24M10.5 14.5H21.5" stroke="#fef08a" stroke-width="2" stroke-linecap="round" opacity="0.9"/>
+                </svg>
+            </span>
+            <span class="shield-charge-badge" id="shieldHudText">0</span>
+        </button>
+
+        <button class="shield-hud-btn ghost-ability-btn" id="ghostAbilityBtn" title="Невидимость 2 сек (F) • перезарядка 8 сек" style="display: none;">
+            <span class="shield-orbit-ring ghost-orbit-ring"></span>
+            <span class="shield-inner-core ghost-inner-core">
+                <svg class="shield-hud-svg" viewBox="0 0 32 32" fill="none">
+                    <defs>
+                        <linearGradient id="ghostAbilityGrad" x1="6" y1="4" x2="26" y2="28" gradientUnits="userSpaceOnUse">
+                            <stop offset="0%" stop-color="#ecfeff"/>
+                            <stop offset="50%" stop-color="#22d3ee"/>
+                            <stop offset="100%" stop-color="#0e7490"/>
+                        </linearGradient>
+                    </defs>
+                    <path d="M3 16C6.5 10.2 11 7.5 16 7.5C21 7.5 25.5 10.2 29 16C25.5 21.8 21 24.5 16 24.5C11 24.5 6.5 21.8 3 16Z" fill="rgba(6,182,212,0.18)" stroke="url(#ghostAbilityGrad)" stroke-width="2.1" stroke-linejoin="round"/>
+                    <circle cx="16" cy="16" r="4.5" fill="url(#ghostAbilityGrad)"/>
+                    <circle cx="16" cy="16" r="2" fill="#083344"/>
+                </svg>
+            </span>
+            <span class="shield-charge-badge ghost-cd-badge" id="ghostAbilityBadge">F</span>
+        </button>
+    </div>
 
     <div class="level-hint" id="levelHint"></div>
     <div class="portal-hint" id="portalHint">✨ Портал открыт! Беги к выходу! ✨</div>
@@ -266,10 +287,10 @@
 </div>
 
 <!-- Модули скриптов: Яндекс SDK -> Звуки -> Уровни -> Игровой процесс -->
-<script src="frontend/js/yandex.js?v=45"></script>
-<script src="frontend/js/sound.js?v=45"></script>
-<script src="frontend/js/levels.js?v=45"></script>
-<script src="frontend/js/game.js?v=45"></script>
+<script src="frontend/js/yandex.js?v=53"></script>
+<script src="frontend/js/sound.js?v=53"></script>
+<script src="frontend/js/levels.js?v=53"></script>
+<script src="frontend/js/game.js?v=53"></script>
 
 </body>
 </html>

@@ -65,6 +65,8 @@ const confirmBuyShieldBtn = document.getElementById('confirmBuyShieldBtn');
 const cancelBuyShieldBtn = document.getElementById('cancelBuyShieldBtn');
 const shieldHudBtn = document.getElementById('shieldHudBtn');
 const shieldHudTextEl = document.getElementById('shieldHudText');
+const ghostAbilityBtn = document.getElementById('ghostAbilityBtn');
+const ghostAbilityBadgeEl = document.getElementById('ghostAbilityBadge');
 
 // 3. Размеры экрана и Canvas
 let W = window.innerWidth;
@@ -94,6 +96,7 @@ const initialProgress = window.YandexManager ? window.YandexManager.getLocalProg
     shieldCount: 0
 };
 const UNLOCK_ALL_LEVELS_FOR_TEST = true; // Временно для теста: открыты все уровни (перед релизом поставить false)
+const DEV_TEST_GEMS = 1000; // Временно для теста скинов: минимум 1000 гемов (перед релизом поставить 0)
 let unlockedLevel = UNLOCK_ALL_LEVELS_FOR_TEST
     ? window.LEVELS.length - 1
     : Math.min(initialProgress.unlockedLevel, window.LEVELS.length - 1);
@@ -103,13 +106,17 @@ const cleanLevelsSet = new Set(initialProgress.cleanLevels);
 const SHIELD_PRICE = 10;
 const MAX_SHIELD_STOCK = 9;
 const SKINS = [
-    { id: 'knight', name: 'Рыцарь', price: 0, chapterReq: 0, condText: 'Базовый облик' },
-    { id: 'rogue', name: 'Разбойник', price: 25, chapterReq: 1, condText: 'Глава 1 или 25 💎' },
-    { id: 'mage', name: 'Маг', price: 60, chapterReq: 5, condText: 'Глава 5 или 60 💎' },
-    { id: 'golden', name: 'Золотой Рыцарь', price: 120, chapterReq: 10, condText: 'Глава 10 или 120 💎' },
-    { id: 'ghost', name: 'Призрак', price: 200, chapterReq: 20, condText: 'Глава 20 или 200 💎' }
+    { id: 'knight', name: 'Рыцарь', price: 0, condText: 'Базовый облик' },
+    { id: 'rogue', name: 'Разбойник', price: 25, condText: 'За кристаллы' },
+    { id: 'mage', name: 'Маг', price: 60, condText: 'За кристаллы' },
+    { id: 'golden', name: 'Золотой Рыцарь', price: 120, condText: 'За кристаллы' },
+    { id: 'ghost', name: 'Призрак', price: 200, condText: 'За кристаллы', perkTitle: '✦ Невидимость', perkStats: ['на 2 сек'] }
 ];
+const GHOST_INVIS_TIME = 2.0;
+const GHOST_INVIS_COOLDOWN = 8.0;
+let ghostInvisCooldown = 0;
 let gemsBalance = typeof initialProgress.gemsBalance === 'number' ? initialProgress.gemsBalance : 0;
+if (DEV_TEST_GEMS > 0 && gemsBalance < DEV_TEST_GEMS) gemsBalance = DEV_TEST_GEMS;
 const claimedGemLevelsSet = new Set(Array.isArray(initialProgress.claimedGemLevels) ? initialProgress.claimedGemLevels : []);
 const ownedSkinsSet = new Set(Array.isArray(initialProgress.ownedSkins) ? initialProgress.ownedSkins : ['knight']);
 ownedSkinsSet.add('knight');
@@ -415,6 +422,7 @@ function setupLevel(index) {
     playerInvisible = false;
     invisibilityTimer = 0;
     invisibilityMax = 5.0;
+    ghostInvisCooldown = 0;
     caughtModalShown = false;
     rewardUsedThisLevel = false;
     wasCaughtThisLevel = false;
@@ -472,29 +480,15 @@ function onLevelComplete() {
         gemsBalance += gemsEarned;
     }
 
-    // Автооткрытие скинов по завершённым главам
-    const chapterNumCompleted = (currentLevelIndex % 5 === 4) ? Math.floor(currentLevelIndex / 5) + 1 : 0;
-    let newlyUnlockedSkinName = null;
-    if (chapterNumCompleted > 0) {
-        SKINS.forEach(skin => {
-            if (skin.chapterReq === chapterNumCompleted && !ownedSkinsSet.has(skin.id)) {
-                ownedSkinsSet.add(skin.id);
-                newlyUnlockedSkinName = skin.name;
-            }
-        });
-    }
-
     persistProgress();
     updateShopDot();
     updateShieldHudButton();
 
     if (modalWalletInfoEl) {
         if (gemsEarned > 0) {
-            const skinBonus = newlyUnlockedSkinName ? ` • Открыт облик «${newlyUnlockedSkinName}»!` : '';
-            modalWalletInfoEl.textContent = `+${gemsEarned} 💎 в копилку (Всего: ${gemsBalance} 💎)${skinBonus}`;
+            modalWalletInfoEl.textContent = `+${gemsEarned} 💎 в копилку (Всего: ${gemsBalance} 💎)`;
         } else {
-            const skinBonus = newlyUnlockedSkinName ? ` • Открыт облик «${newlyUnlockedSkinName}»!` : '';
-            modalWalletInfoEl.textContent = `Кристаллы уже получены (Всего: ${gemsBalance} 💎)${skinBonus}`;
+            modalWalletInfoEl.textContent = `Кристаллы уже получены (Всего: ${gemsBalance} 💎)`;
         }
     }
 
@@ -508,7 +502,7 @@ function onLevelComplete() {
     else if (levelSeconds > 45) stars = '⭐⭐';
     document.getElementById('modalStars').textContent = stars;
 
-    // Прогресс главы и тизер следующей цели (визуальная шкала + короткий текст)
+    // Прогресс главы (чистый, без лишних дробей и «до новой главы»)
     if (modalChapterProgressEl) {
         const chapters = window.CHAPTERS || [];
         const chapterIdx = Math.floor(currentLevelIndex / 5);
@@ -516,19 +510,19 @@ function onLevelComplete() {
         const curChapter = chapters[chapterIdx] || { name: `Глава ${chapterIdx + 1}`, desc: '' };
         const nextChapter = chapters[chapterIdx + 1];
         const stepsHtml = buildChapterStepsHtml(chapterIdx, currentLevelIndex, true);
-        const cleanText = !wasCaughtThisLevel ? ' • 👑 Чистый проход' : '';
+        const cleanBadge = !wasCaughtThisLevel
+            ? '<div class="chapter-modal-clean">👑 Чистый проход</div>'
+            : '';
 
         if (posInChapter === 5) {
             modalChapterProgressEl.classList.add('chapter-complete');
             const sub = nextChapter
-                ? `Открыта Глава ${chapterIdx + 2}: «${nextChapter.name}» — ${nextChapter.desc}`
-                : `Все доступные главы завершены!${cleanText}`;
-            modalChapterProgressEl.innerHTML = `<div class="chapter-modal-title">🏆 Глава ${chapterIdx + 1} «${curChapter.name}» пройдена!</div>${stepsHtml}<div class="chapter-modal-sub">${sub}</div>`;
+                ? `<div class="chapter-modal-sub">Открыта: ${nextChapter.name}</div>`
+                : '';
+            modalChapterProgressEl.innerHTML = `<div class="chapter-modal-title">🏆 Глава ${chapterIdx + 1} «${curChapter.name}» пройдена!</div>${stepsHtml}${sub}${cleanBadge}`;
         } else {
             modalChapterProgressEl.classList.remove('chapter-complete');
-            const remaining = 5 - posInChapter;
-            const teaser = nextChapter ? `Дальше: ${nextChapter.name}` : 'Финал доступных глав';
-            modalChapterProgressEl.innerHTML = `<div class="chapter-modal-title">Глава ${chapterIdx + 1}: «${curChapter.name}» (${posInChapter}/5)${cleanText}</div>${stepsHtml}<div class="chapter-modal-sub">До новой главы: ${remaining} ур. • ${teaser}</div>`;
+            modalChapterProgressEl.innerHTML = `<div class="chapter-modal-title">Глава ${chapterIdx + 1}: «${curChapter.name}»</div>${stepsHtml}${cleanBadge}`;
         }
     }
 
@@ -673,6 +667,52 @@ if (hubSettingsBtn) {
     };
 }
 
+function updateGhostAbilityButton() {
+    if (!ghostAbilityBtn || !ghostAbilityBadgeEl) return;
+    const isGhostEquipped = selectedSkin === 'ghost';
+    ghostAbilityBtn.style.display = isGhostEquipped ? 'flex' : 'none';
+    if (!isGhostEquipped) return;
+
+    ghostAbilityBtn.classList.remove('active', 'cooldown');
+    if (playerInvisible && invisibilityTimer > 0 && ghostInvisCooldown > 0) {
+        ghostAbilityBtn.classList.add('active');
+        ghostAbilityBadgeEl.textContent = `${Math.ceil(invisibilityTimer)}с`;
+        ghostAbilityBtn.title = `Невидимость активна (${invisibilityTimer.toFixed(1)}с)`;
+    } else if (ghostInvisCooldown > 0) {
+        ghostAbilityBtn.classList.add('cooldown');
+        ghostAbilityBadgeEl.textContent = `${Math.ceil(ghostInvisCooldown)}с`;
+        ghostAbilityBtn.title = `Перезарядка: ${ghostInvisCooldown.toFixed(1)}с`;
+    } else {
+        ghostAbilityBadgeEl.textContent = 'F';
+        ghostAbilityBtn.title = 'Невидимость 2 сек (F) • перезарядка 8 сек';
+    }
+}
+
+function tryUseGhostInvis() {
+    if (selectedSkin !== 'ghost') return;
+    if (isAdvActive || isGamePaused || caughtModalShown || victoryModal.style.display === 'flex') return;
+    if (ghostInvisCooldown > 0) return;
+
+    if (GHOST_INVIS_TIME > invisibilityTimer) {
+        invisibilityTimer = GHOST_INVIS_TIME;
+        invisibilityMax = GHOST_INVIS_TIME;
+    }
+    playerInvisible = true;
+    ghostInvisCooldown = GHOST_INVIS_COOLDOWN;
+    if (window.sounds && typeof window.sounds.playOrbSound === 'function') {
+        window.sounds.playOrbSound();
+    }
+    spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, '#22d3ee', 20);
+    updateGhostAbilityButton();
+}
+
+if (ghostAbilityBtn) {
+    ghostAbilityBtn.onclick = (e) => {
+        e.stopPropagation();
+        tryUseGhostInvis();
+    };
+}
+
 function updateShieldHudButton() {
     if (!shieldHudBtn || !shieldHudTextEl) return;
     shieldHudBtn.classList.remove('active', 'has-stock', 'empty');
@@ -773,7 +813,10 @@ function renderSkinsIntoGrid(gridEl) {
         const canBuy = !owned && gemsBalance >= skin.price;
 
         const card = document.createElement('div');
-        card.className = 'skin-card' + (owned ? ' owned' : '') + (selected ? ' selected' : '');
+        card.className = 'skin-card'
+            + (owned ? ' owned' : '')
+            + (selected ? ' selected' : '')
+            + (skin.perkTitle ? ' has-perk' : '');
 
         const preview = document.createElement('canvas');
         preview.className = 'skin-preview-canvas';
@@ -786,6 +829,16 @@ function renderSkinsIntoGrid(gridEl) {
         const condEl = document.createElement('div');
         condEl.className = 'skin-cond';
         condEl.textContent = owned ? 'Открыт' : skin.condText;
+
+        let perkEl = null;
+        if (skin.perkTitle) {
+            perkEl = document.createElement('div');
+            perkEl.className = 'skin-perk-box';
+            const statsHtml = Array.isArray(skin.perkStats)
+                ? `<div class="skin-perk-stats">${skin.perkStats.map(st => `<span class="skin-perk-chip">${st}</span>`).join('')}</div>`
+                : '';
+            perkEl.innerHTML = `<div class="skin-perk-title">${skin.perkTitle}</div>${statsHtml}`;
+        }
 
         const btn = document.createElement('button');
         btn.className = 'modal-btn skin-action-btn';
@@ -822,6 +875,7 @@ function renderSkinsIntoGrid(gridEl) {
         card.appendChild(preview);
         card.appendChild(nameEl);
         card.appendChild(condEl);
+        if (perkEl) card.appendChild(perkEl);
         card.appendChild(btn);
         gridEl.appendChild(card);
     });
@@ -840,7 +894,7 @@ function renderShop() {
         const canAfford = gemsBalance >= SHIELD_PRICE;
         buyShieldShopBtn.disabled = isFull || !canAfford;
         buyShieldShopBtn.textContent = isFull
-            ? `Максимум (${MAX_SHIELD_STOCK})`
+            ? 'Максимум'
             : `Купить • ${SHIELD_PRICE} 💎`;
     }
     renderSkinsIntoGrid(skinsGridEl);
@@ -1364,6 +1418,8 @@ window.addEventListener('keydown', e => {
     if (window.sounds) window.sounds.init();
     if (e.code === 'KeyE' || e.code === 'KeyQ') {
         tryUseOrBuyShield();
+    } else if (e.code === 'KeyF') {
+        tryUseGhostInvis();
     }
 });
 window.addEventListener('keyup', e => {
@@ -1558,6 +1614,10 @@ function update(dt) {
             spawnSparkles((orb.x + 0.5) * CELL_SIZE, (orb.y + 0.5) * CELL_SIZE, '#a78bfa', 26);
             if (window.sounds) window.sounds.playOrbSound();
         }
+    }
+
+    if (ghostInvisCooldown > 0) {
+        ghostInvisCooldown = Math.max(0, ghostInvisCooldown - dt);
     }
 
     if (playerInvisible) {
@@ -2413,36 +2473,123 @@ function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
 
     // === СКИН: ПРИЗРАК ===
     if (skin === 'ghost') {
-        const wave = Math.sin(bounce * 1.6) * 3;
-        const tailGrad = c.createRadialGradient(2, 0, 2, -6, 0, 20);
-        tailGrad.addColorStop(0, '#ecfeff');
-        tailGrad.addColorStop(0.45, '#22d3ee');
-        tailGrad.addColorStop(1, 'rgba(8, 145, 178, 0.05)');
+        const t = timeNow * 0.005;
+        const w1 = Math.sin(t * 1.1) * 3.2;
+        const w2 = Math.cos(t * 1.45) * 3.5;
+        const w3 = Math.sin(t * 0.9 + 1.4) * 3.0;
+
+        // Внешняя спектральная аура
+        const aura = c.createRadialGradient(0, 0, 4, -2, 0, 22);
+        aura.addColorStop(0, 'rgba(103, 232, 249, 0.35)');
+        aura.addColorStop(0.6, 'rgba(14, 165, 233, 0.16)');
+        aura.addColorStop(1, 'rgba(14, 165, 233, 0)');
         c.beginPath();
-        c.moveTo(11, -7);
-        c.quadraticCurveTo(15, 0, 11, 7);
-        c.quadraticCurveTo(0, 12, -10, 9 + wave * 0.4);
-        c.quadraticCurveTo(-20 + wave, 4, -22, wave);
-        c.quadraticCurveTo(-18 - wave, -5, -10, -9 - wave * 0.3);
-        c.quadraticCurveTo(0, -12, 11, -7);
-        c.closePath();
-        c.fillStyle = tailGrad;
+        c.arc(-2, 0, 22, 0, Math.PI * 2);
+        c.fillStyle = aura;
         c.fill();
-        c.strokeStyle = 'rgba(165, 243, 252, 0.75)';
-        c.lineWidth = 1.4;
+
+        // Дрейфующие огоньки душ позади
+        [
+            { x: -19 + w2 * 0.5, y: -7 + w1 * 0.4, r: 2.1, a: 0.55 + Math.sin(t * 2) * 0.2 },
+            { x: -24 + w1 * 0.5, y: 1 + w3 * 0.4, r: 1.7, a: 0.45 + Math.cos(t * 2.3) * 0.2 },
+            { x: -17 + w3 * 0.4, y: 8 - w2 * 0.3, r: 2.0, a: 0.5 + Math.sin(t * 1.7 + 1) * 0.2 }
+        ].forEach(sp => {
+            c.save();
+            c.globalAlpha *= sp.a;
+            c.fillStyle = '#a5f3fc';
+            c.shadowColor = '#22d3ee';
+            c.shadowBlur = 8;
+            c.beginPath();
+            c.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+            c.fill();
+            c.restore();
+        });
+
+        // Парящие призрачные ладони по бокам
+        [-1, 1].forEach(side => {
+            const hy = side * (12.5 + Math.sin(t + side) * 1.3);
+            const hx = 6 + Math.cos(t * 1.2 + side) * 1.5;
+            c.save();
+            c.translate(hx, hy);
+            c.rotate(side * -0.25);
+            c.beginPath();
+            c.ellipse(0, 0, 5.2, 3.2, 0, 0, Math.PI * 2);
+            c.fillStyle = 'rgba(165, 243, 252, 0.85)';
+            c.shadowColor = '#22d3ee';
+            c.shadowBlur = 7;
+            c.fill();
+            // Когти-лучи
+            c.strokeStyle = '#ecfeff';
+            c.lineWidth = 1.2;
+            c.lineCap = 'round';
+            c.beginPath();
+            c.moveTo(3, -1.6); c.lineTo(6.5, -2.4);
+            c.moveTo(4, 0); c.lineTo(7.5, 0);
+            c.moveTo(3, 1.6); c.lineTo(6.5, 2.4);
+            c.stroke();
+            c.restore();
+        });
+
+        // Рваный дымчатый плащ (3 развевающихся хвоста)
+        const bodyGrad = c.createLinearGradient(12, 0, -24, 0);
+        bodyGrad.addColorStop(0, '#ecfeff');
+        bodyGrad.addColorStop(0.28, '#67e8f9');
+        bodyGrad.addColorStop(0.65, 'rgba(6, 182, 212, 0.72)');
+        bodyGrad.addColorStop(1, 'rgba(8, 145, 178, 0.08)');
+        c.beginPath();
+        c.moveTo(11, -7.5);
+        c.quadraticCurveTo(15, 0, 11, 7.5);
+        c.quadraticCurveTo(3, 12.5, -6, 10.5);
+        c.quadraticCurveTo(-15, 11 + w1 * 0.6, -21, 7.5 + w1); // правый хвост
+        c.quadraticCurveTo(-15, 4, -14, 2 + w2 * 0.5);
+        c.quadraticCurveTo(-20, 0.5 + w2 * 0.7, -25, w2); // центральный длинный хвост
+        c.quadraticCurveTo(-19, -2.5, -14, -3 + w3 * 0.5);
+        c.quadraticCurveTo(-16, -6, -21, -7.5 + w3); // левый хвост
+        c.quadraticCurveTo(-14, -11, -6, -10.5);
+        c.quadraticCurveTo(3, -12.5, 11, -7.5);
+        c.closePath();
+        c.fillStyle = bodyGrad;
+        c.shadowColor = '#22d3ee';
+        c.shadowBlur = 10;
+        c.fill();
+        c.shadowBlur = 0;
+        c.strokeStyle = 'rgba(207, 250, 254, 0.8)';
+        c.lineWidth = 1.25;
         c.stroke();
 
-        // Светящиеся глаза
+        // Тёмный капюшон/глубина внутри
+        c.beginPath();
+        c.ellipse(5, 0, 6.2, 7.2, 0, 0, Math.PI * 2);
         c.fillStyle = '#083344';
-        c.beginPath();
-        c.ellipse(5, -4, 2.2, 1.8, 0, 0, Math.PI * 2);
-        c.ellipse(5, 4, 2.2, 1.8, 0, 0, Math.PI * 2);
         c.fill();
-        c.fillStyle = '#a5f3fc';
+        c.strokeStyle = '#67e8f9';
+        c.lineWidth = 1.3;
+        c.stroke();
+
+        // Острый край капюшона сверху
         c.beginPath();
-        c.arc(5.5, -4, 0.9, 0, Math.PI * 2);
-        c.arc(5.5, 4, 0.9, 0, Math.PI * 2);
+        c.moveTo(-1, -8.5);
+        c.quadraticCurveTo(-9, -4, -11, 0);
+        c.quadraticCurveTo(-9, 4, -1, 8.5);
+        c.quadraticCurveTo(3, 0, -1, -8.5);
+        c.closePath();
+        c.fillStyle = '#0e7490';
         c.fill();
+
+        // Выразительные светящиеся глаза
+        [-1, 1].forEach(side => {
+            c.save();
+            c.translate(5.6, side * 3.1);
+            c.rotate(side * -0.25);
+            c.fillStyle = '#ecfeff';
+            c.shadowColor = '#22d3ee';
+            c.shadowBlur = 9;
+            c.beginPath();
+            c.ellipse(0, 0, 2.7, 1.5, 0, 0, Math.PI * 2);
+            c.fill();
+            c.restore();
+        });
+
         c.restore();
         return;
     }
@@ -2515,60 +2662,132 @@ function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
 
     // === СКИН: МАГ ===
     if (skin === 'mage') {
-        const capeWave = Math.sin(bounce * 1.4) * 2.5;
-        // Мантия
+        const t = timeNow * 0.004;
+        const capeWave = Math.sin(bounce * 1.4) * 2.8;
+
+        // Развевающийся плащ с фиолетовым оттенком
         c.beginPath();
-        c.arc(0, 0, 12.5, 0, Math.PI * 2);
-        c.fillStyle = isInvis ? '#0284c7' : '#1d4ed8';
+        c.moveTo(-4, -10.5);
+        c.quadraticCurveTo(-20 + capeWave, 0, -4, 10.5);
+        c.closePath();
+        const cloakGrad = c.createLinearGradient(-4, 0, -20, 0);
+        cloakGrad.addColorStop(0, isInvis ? '#0284c7' : '#312e81');
+        cloakGrad.addColorStop(1, isInvis ? '#0369a1' : '#1e1b4b');
+        c.fillStyle = cloakGrad;
         c.fill();
         c.strokeStyle = isInvis ? '#7dd3fc' : '#fbbf24';
-        c.lineWidth = 1.6;
+        c.lineWidth = 1.2;
         c.stroke();
 
-        // Посох со светящимся кристаллом
+        // Мантия и золотая оторочка плеч
+        const robeGrad = c.createRadialGradient(-2, -2, 2, 0, 0, 13);
+        robeGrad.addColorStop(0, isInvis ? '#38bdf8' : '#3b82f6');
+        robeGrad.addColorStop(0.7, isInvis ? '#0369a1' : '#1d4ed8');
+        robeGrad.addColorStop(1, isInvis ? '#0c4a6e' : '#1e1b4b');
+        c.beginPath();
+        c.arc(0, 0, 12.2, 0, Math.PI * 2);
+        c.fillStyle = robeGrad;
+        c.fill();
+        c.strokeStyle = isInvis ? '#7dd3fc' : '#fbbf24';
+        c.lineWidth = 1.7;
+        c.stroke();
+
+        // Магическая сфера/руна в левой руке
         c.save();
-        c.translate(3, 13);
+        c.translate(7, -13.5);
+        const runeR = 3.2 + Math.sin(t * 2.2) * 0.7;
+        c.beginPath();
+        c.arc(0, 0, runeR, 0, Math.PI * 2);
+        c.fillStyle = '#c4b5fd';
+        c.shadowColor = '#a855f7';
+        c.shadowBlur = 10;
+        c.fill();
+        c.strokeStyle = '#f5f3ff';
+        c.lineWidth = 1;
+        c.stroke();
+        c.restore();
+
+        // Посох с золотой вилкой и пульсирующим кристаллом
+        c.save();
+        c.translate(3, 13.5);
         c.strokeStyle = '#78350f';
-        c.lineWidth = 3;
+        c.lineWidth = 3.2;
+        c.lineCap = 'round';
         c.beginPath();
         c.moveTo(-10, 0);
-        c.lineTo(18, 0);
+        c.lineTo(16, 0);
         c.stroke();
-        const orbPulse = 4 + Math.sin(timeNow * 0.008) * 1.1;
+        // Золотые зубцы держателя
+        c.strokeStyle = '#fbbf24';
+        c.lineWidth = 1.8;
+        c.beginPath();
+        c.moveTo(15, 0);
+        c.quadraticCurveTo(18, -4.5, 22, -3);
+        c.moveTo(15, 0);
+        c.quadraticCurveTo(18, 4.5, 22, 3);
+        c.stroke();
+        // Светящийся кристалл
+        const orbPulse = 4.2 + Math.sin(timeNow * 0.008) * 1.1;
+        const orbGrad = c.createRadialGradient(20, -1, 0.5, 20, 0, orbPulse);
+        orbGrad.addColorStop(0, '#ffffff');
+        orbGrad.addColorStop(0.5, '#7dd3fc');
+        orbGrad.addColorStop(1, '#0284c7');
         c.beginPath();
         c.arc(20, 0, orbPulse, 0, Math.PI * 2);
-        c.fillStyle = '#7dd3fc';
+        c.fillStyle = orbGrad;
         c.shadowColor = '#38bdf8';
-        c.shadowBlur = 10;
+        c.shadowBlur = 12;
         c.fill();
         c.restore();
 
-        // Поля остроконечной шляпы
+        // Широкие поля шляпы с градиентом и золотой лентой
+        const brimGrad = c.createRadialGradient(-2, -2, 2, 0, 0, 12.5);
+        brimGrad.addColorStop(0, isInvis ? '#38bdf8' : '#2563eb');
+        brimGrad.addColorStop(0.75, isInvis ? '#0369a1' : '#1e3a8a');
+        brimGrad.addColorStop(1, isInvis ? '#0c4a6e' : '#0f172a');
         c.beginPath();
-        c.arc(0, 0, 11, 0, Math.PI * 2);
-        c.fillStyle = isInvis ? '#0369a1' : '#1e3a8a';
+        c.arc(0, 0, 11.8, 0, Math.PI * 2);
+        c.fillStyle = brimGrad;
         c.fill();
         c.strokeStyle = '#fbbf24';
-        c.lineWidth = 1.4;
+        c.lineWidth = 1.5;
         c.stroke();
 
-        // Остроконечный верх шляпы, загнутый назад
+        // Остроконечный верх шляпы с изгибом
         c.beginPath();
-        c.moveTo(4, -5);
-        c.quadraticCurveTo(-10, -4 + capeWave * 0.5, -18, capeWave * 0.8);
-        c.quadraticCurveTo(-10, 5 + capeWave * 0.5, 4, 5);
+        c.moveTo(5.5, -5.8);
+        c.quadraticCurveTo(-8, -6 + capeWave * 0.4, -19.5, capeWave * 0.9);
+        c.quadraticCurveTo(-8, 6 + capeWave * 0.4, 5.5, 5.8);
         c.closePath();
-        c.fillStyle = isInvis ? '#0284c7' : '#2563eb';
+        const coneGrad = c.createLinearGradient(5, -4, -19, 4);
+        coneGrad.addColorStop(0, isInvis ? '#7dd3fc' : '#3b82f6');
+        coneGrad.addColorStop(0.55, isInvis ? '#0284c7' : '#1d4ed8');
+        coneGrad.addColorStop(1, isInvis ? '#0c4a6e' : '#312e81');
+        c.fillStyle = coneGrad;
         c.fill();
-        c.strokeStyle = '#60a5fa';
-        c.lineWidth = 1;
+        c.strokeStyle = '#93c5fd';
+        c.lineWidth = 1.1;
         c.stroke();
 
-        // Звёздочка-пряжка
+        // Золотая звезда-эмблема на шляпе
+        c.save();
+        c.translate(4.5, 0);
         c.fillStyle = '#fde047';
+        c.shadowColor = '#fbbf24';
+        c.shadowBlur = 6;
         c.beginPath();
-        c.arc(4, 0, 2, 0, Math.PI * 2);
+        for (let i = 0; i < 8; i++) {
+            const ang = (i * Math.PI) / 4;
+            const r = i % 2 === 0 ? 3.1 : 1.3;
+            const sx = Math.cos(ang) * r;
+            const sy = Math.sin(ang) * r;
+            if (i === 0) c.moveTo(sx, sy);
+            else c.lineTo(sx, sy);
+        }
+        c.closePath();
         c.fill();
+        c.restore();
+
         c.restore();
         return;
     }
@@ -3405,6 +3624,7 @@ function drawShieldAura(px, py, timeNow) {
 // Индикатор щита теперь вынесен в интерактивную кнопку #shieldHudBtn
 function drawShieldHud() {
     updateShieldHudButton();
+    updateGhostAbilityButton();
 }
 
 function render() {
