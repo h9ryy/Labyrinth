@@ -71,29 +71,39 @@ class SoundEngine {
         });
     }
 
-    // Звук активации портала (мистический гул)
+    // Открытие портала: тёплый аккорд ре минор с хрустальным верхом.
     playPortalOpenSound() {
         if (!this.isActive()) return;
         this.init();
         if (!this.ctx) return;
 
         const now = this.ctx.currentTime;
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
+        // Нижние ноты поднимаются из звона последнего кристалла.
+        const notes = [
+            { frequency: 293.66, type: 'triangle', delay: 0.06, attack: 0.14, duration: 1.15, volume: 0.105 }, // D4
+            { frequency: 440.00, type: 'sine', delay: 0.17, attack: 0.10, duration: 0.95, volume: 0.090 },     // A4
+            { frequency: 698.46, type: 'sine', delay: 0.30, attack: 0.045, duration: 0.78, volume: 0.075 },   // F5
+            { frequency: 1174.66, type: 'sine', delay: 0.43, attack: 0.035, duration: 0.72, volume: 0.050 }   // D6
+        ];
 
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(220, now);
-        osc.frequency.exponentialRampToValueAtTime(880, now + 0.7);
+        for (const { frequency, type, delay, attack, duration, volume } of notes) {
+            const start = now + delay;
+            const end = start + duration;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
 
-        gain.gain.setValueAtTime(0.01, now);
-        gain.gain.linearRampToValueAtTime(0.25, now + 0.3);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+            osc.type = type;
+            osc.frequency.setValueAtTime(frequency, start);
+            gain.gain.setValueAtTime(0, start);
+            gain.gain.linearRampToValueAtTime(volume, start + attack);
+            gain.gain.exponentialRampToValueAtTime(0.0001, end - 0.02);
+            gain.gain.linearRampToValueAtTime(0, end);
 
-        osc.connect(gain);
-        gain.connect(this.ctx.destination);
-
-        osc.start(now);
-        osc.stop(now + 0.8);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(start);
+            osc.stop(end);
+        }
     }
 
     // Звук тревоги (поимка охранником)

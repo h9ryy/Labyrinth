@@ -12,6 +12,7 @@ const hudChapterBarEl = document.getElementById('hudChapterBar');
 const modalChapterProgressEl = document.getElementById('modalChapterProgress');
 const timerValEl = document.getElementById('timerVal');
 const levelTitleEl = document.getElementById('levelTitle');
+const levelTitleTextEl = document.getElementById('levelTitleText');
 const soundBtn = document.getElementById('soundBtn');
 const menuBtn = document.getElementById('menuBtn');
 const hubModal = document.getElementById('hub-modal');
@@ -39,7 +40,14 @@ const closeSettingsBtn = document.getElementById('closeSettingsBtn');
 const settingsSoundBtn = document.getElementById('settingsSoundBtn');
 const resetProgressBtn = document.getElementById('resetProgressBtn');
 const victoryModal = document.getElementById('victory-modal');
+const modalSubtitleEl = document.getElementById('modalSubtitle');
 const nextLevelBtn = document.getElementById('nextLevelBtn');
+const skinTrialBtn = document.getElementById('skinTrialBtn');
+const skinTrialPreview = document.getElementById('skinTrialPreview');
+const skinTrialTitleEl = document.getElementById('skinTrialTitle');
+const skinTrialNoteEl = document.getElementById('skinTrialNote');
+const skinTrialConfirm = document.getElementById('skinTrialConfirm');
+const skinTrialConfirmTitle = document.getElementById('skinTrialConfirmTitle');
 const controlsHintEl = document.querySelector('.controls-hint');
 const caughtModal = document.getElementById('caught-modal');
 const continueInvisBtn = document.getElementById('continueInvisBtn');
@@ -59,27 +67,34 @@ const buyShieldShopBtn = document.getElementById('buyShieldShopBtn');
 const skinsGridEl = document.getElementById('skinsGrid');
 const victoryShopBtn = document.getElementById('victoryShopBtn');
 const modalWalletInfoEl = document.getElementById('modalWalletInfo');
+const modalWalletBalanceEl = document.getElementById('modalWalletBalance');
 const buyShieldModal = document.getElementById('buy-shield-modal');
-const buyShieldSubtitleEl = document.getElementById('buyShieldSubtitle');
+const buyShieldBalanceEl = document.getElementById('buyShieldBalance');
+const buyShieldStatusEl = document.getElementById('buyShieldStatus');
 const confirmBuyShieldBtn = document.getElementById('confirmBuyShieldBtn');
 const cancelBuyShieldBtn = document.getElementById('cancelBuyShieldBtn');
 const shieldHudBtn = document.getElementById('shieldHudBtn');
 const shieldHudTextEl = document.getElementById('shieldHudText');
-const ghostAbilityBtn = document.getElementById('ghostAbilityBtn');
-const ghostAbilityBadgeEl = document.getElementById('ghostAbilityBadge');
+const shieldHudGraceEl = document.getElementById('shieldHudGrace');
+const skinAbilityBtn = document.getElementById('skinAbilityBtn');
+const skinAbilityIconEl = document.getElementById('skinAbilityIcon');
+const skinAbilityBadgeEl = document.getElementById('skinAbilityBadge');
 
 // 3. Размеры экрана и Canvas
-let W = window.innerWidth;
-let H = window.innerHeight;
+const gameWrapper = canvas.parentElement;
+const adPreviewGameSize = document.getElementById('ad-preview-game-size');
+let W;
+let H;
 
 function resizeCanvas() {
-    W = window.innerWidth;
-    H = window.innerHeight;
+    W = gameWrapper.clientWidth;
+    H = gameWrapper.clientHeight;
     canvas.width = W * window.devicePixelRatio;
     canvas.height = H * window.devicePixelRatio;
+    if (adPreviewGameSize) adPreviewGameSize.textContent = `Игра: ${W} × ${H} px`;
+    if (cameraBounds) followPlayerCamera();
 }
 window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
 
 const CELL_SIZE = 64;
 const WALL_DEPTH = 12;
@@ -95,38 +110,60 @@ const initialProgress = window.YandexManager ? window.YandexManager.getLocalProg
     selectedSkin: 'knight',
     shieldCount: 0
 };
-const UNLOCK_ALL_LEVELS_FOR_TEST = true; // Временно для теста: открыты все уровни (перед релизом поставить false)
-const DEV_TEST_GEMS = 1000; // Временно для теста скинов: минимум 1000 гемов (перед релизом поставить 0)
-let unlockedLevel = UNLOCK_ALL_LEVELS_FOR_TEST
-    ? window.LEVELS.length - 1
-    : Math.min(initialProgress.unlockedLevel, window.LEVELS.length - 1);
+let levelsResetAt = initialProgress.levelsResetAt || 0;
+let unlockedLevel = Math.min(initialProgress.unlockedLevel, window.LEVELS.length - 1);
 const cleanLevelsSet = new Set(initialProgress.cleanLevels);
 
 // Экономика: копилка кристаллов, скины и щит-расходник
 const SHIELD_PRICE = 10;
 const MAX_SHIELD_STOCK = 9;
 const SKINS = [
-    { id: 'knight', name: 'Рыцарь', price: 0, condText: 'Базовый облик' },
+    { id: 'knight', name: 'Рыцарь', price: 0, condText: 'Стартовый герой' },
     { id: 'rogue', name: 'Разбойник', price: 25, condText: 'За кристаллы' },
-    { id: 'mage', name: 'Маг', price: 60, condText: 'За кристаллы' },
     { id: 'golden', name: 'Золотой Рыцарь', price: 120, condText: 'За кристаллы' },
-    { id: 'ghost', name: 'Призрак', price: 200, condText: 'За кристаллы', perkTitle: '✦ Невидимость', perkStats: ['на 2 сек'] }
+    { id: 'mage', name: 'Маг', price: 160, condText: 'За кристаллы' },
+    { id: 'ghost', name: 'Призрак', price: 200, condText: 'За кристаллы' }
 ];
-const GHOST_INVIS_TIME = 2.0;
-const GHOST_INVIS_COOLDOWN = 8.0;
-let ghostInvisCooldown = 0;
+// Ключ — индекс уровня, на котором действует пробный облик.
+const SKIN_TRIALS = {
+    5: { skinId: 'rogue', label: 'Попробовать Разбойника' },
+    10: { skinId: 'golden', label: 'Попробовать Золотого Рыцаря' },
+    15: { skinId: 'mage', label: 'Попробовать Мага' },
+    20: { skinId: 'ghost', label: 'Попробовать Призрака' }
+};
+const SKIN_ABILITIES = {
+    rogue: {
+        name: 'Ускорение', duration: 3, cooldown: 8, speedMultiplier: 1.25, color: '#6ee7b7',
+        icon: 'M5 9l7 7-7 7m10-14 7 7-7 7'
+    },
+    mage: {
+        name: 'Заморозка стража', duration: 2, cooldown: 12, range: 2, color: '#a5e9ff',
+        icon: 'M16 4v24M5.6 10l20.8 12M5.6 22l20.8-12M12 6l4 4 4-4m-8 20 4-4 4 4M5.5 14l5-1.3-1.3-5m13.6 16.6-1.3-5 5-1.3M5.5 18l5 1.3-1.3 5m13.6-16.6-1.3 5 5 1.3'
+    },
+    golden: {
+        name: 'Золотой щит', cooldown: 20, color: '#fde68a',
+        icon: 'M16 4l10 4v7c0 6-4 10-10 13C10 25 6 21 6 15V8l10-4zM11 16l4 4 6-7'
+    },
+    ghost: {
+        name: 'Невидимость', duration: 2, cooldown: 8, color: '#a5f3fc',
+        icon: 'M3 16Q16 1 29 16 16 31 3 16zm17 0a4 4 0 1 1-8 0 4 4 0 0 1 8 0z'
+    }
+};
+let skinAbilityReadyAt = {};
+
 let gemsBalance = typeof initialProgress.gemsBalance === 'number' ? initialProgress.gemsBalance : 0;
-if (DEV_TEST_GEMS > 0 && gemsBalance < DEV_TEST_GEMS) gemsBalance = DEV_TEST_GEMS;
 const claimedGemLevelsSet = new Set(Array.isArray(initialProgress.claimedGemLevels) ? initialProgress.claimedGemLevels : []);
 const ownedSkinsSet = new Set(Array.isArray(initialProgress.ownedSkins) ? initialProgress.ownedSkins : ['knight']);
 ownedSkinsSet.add('knight');
 let selectedSkin = (typeof initialProgress.selectedSkin === 'string' && ownedSkinsSet.has(initialProgress.selectedSkin))
     ? initialProgress.selectedSkin
     : 'knight';
+let activeSkinTrial = null;
 let shieldCount = typeof initialProgress.shieldCount === 'number' ? initialProgress.shieldCount : 0;
 let shopAnimRaf = null;
 let wasPausedBeforeHub = false;
 let wasPausedBeforeShop = false;
+let hubSubmenu = null;
 let wasPausedBeforeSkins = false;
 let wasPausedBeforeBuyShield = false;
 let wasCaughtThisLevel = false;
@@ -154,6 +191,44 @@ const camera = {
     x: 0,
     y: 0
 };
+let cameraBounds = null;
+
+function getCameraBounds(map) {
+    let left = map[0].length;
+    let top = map.length;
+    let right = 0;
+    let bottom = 0;
+    for (let row = 0; row < map.length; row++) {
+        for (let col = 0; col < map[row].length; col++) {
+            if (map[row][col] === 3) continue;
+            left = Math.min(left, col);
+            top = Math.min(top, row);
+            right = Math.max(right, col + 1);
+            bottom = Math.max(bottom, row + 1);
+        }
+    }
+    return { left: left * CELL_SIZE, top: top * CELL_SIZE, right: right * CELL_SIZE, bottom: bottom * CELL_SIZE };
+}
+
+function cameraAxis(position, start, end, viewport, before, after) {
+    const min = start + viewport / 2 - before;
+    const max = end - viewport / 2 + after;
+    // По оси, где уровень помещается в кадр, оставляем его по центру доступной области.
+    return min <= max ? Math.max(min, Math.min(position, max)) : (min + max) / 2;
+}
+
+function followPlayerCamera(amount = 1) {
+    const { left, top, right, bottom } = cameraBounds;
+    // Небольшой запас по краям позволяет камере дольше держать героя в центре.
+    const sideInset = Math.max(24, Math.min(144, Math.round(W * 0.12)));
+    const verticalInset = Math.min(210, Math.round(H * 0.2));
+    const topInset = Math.max(H <= 520 ? 52 : 64, verticalInset);
+    const bottomInset = Math.max(24, verticalInset);
+    const x = cameraAxis(player.x * CELL_SIZE, left, right, W, sideInset, sideInset);
+    const y = cameraAxis(player.y * CELL_SIZE, top, bottom, H, topInset, bottomInset);
+    camera.x += (x - camera.x) * amount;
+    camera.y += (y - camera.y) * amount;
+}
 
 // Портал
 const portal = {
@@ -189,6 +264,7 @@ const HINT_ARROW_LEVELS = 10;      // ненавязчивая стрелка-п
 const SHIELD_FROM_LEVEL_INDEX = Infinity; // авто-щита на поздних уровнях нет; щит на любом уровне можно включить флагом shield: true в данных уровня
 let shieldActive = false;         // щит цел и ждёт удара
 let shieldEnabled = false;        // на этом уровне вообще есть щит
+let shieldFromAbility = false;
 let shieldGrace = 0;              // оставшиеся секунды неуязвимости после поломки щита
 let mechanicTime = 0;
 let particles = [];
@@ -242,17 +318,18 @@ function updateHudChapterBar() {
     }
     const curChapter = chapters[chapterIdx] || { name: `Глава ${chapterIdx + 1}` };
     const stepsHtml = buildChapterStepsHtml(chapterIdx, currentLevelIndex, false);
-    hudChapterBarEl.innerHTML = `<span class="chapter-hud-label">Глава ${chapterIdx + 1}: ${curChapter.name}</span>${stepsHtml}<span class="chapter-count">${doneCount}/${endIdx - startIdx}</span>`;
+    hudChapterBarEl.innerHTML = `<span class="chapter-hud-label">Глава ${chapterIdx + 1}<span class="chapter-hud-name">: ${curChapter.name}</span></span>${stepsHtml}<span class="chapter-count">${doneCount}/${endIdx - startIdx}</span>`;
 }
 
 function setupLevel(index) {
+    if (skinTrialConfirm.open) skinTrialConfirm.close();
     currentLevelIndex = index;
+    if (SKIN_TRIALS[index]?.skinId !== activeSkinTrial) activeSkinTrial = null;
     const levelData = window.LEVELS[currentLevelIndex];
 
     // Название уровня и центральная шкала главы
-    if (levelTitleEl) {
-        levelTitleEl.textContent = `🏰 ${levelData.name}`;
-    }
+    if (levelTitleTextEl) levelTitleTextEl.textContent = levelData.name;
+    if (levelTitleEl) levelTitleEl.title = `${levelData.name} · Выбор уровня`;
     updateHudChapterBar();
 
     // Подсказка управления (только на 1-м уровне)
@@ -296,9 +373,8 @@ function setupLevel(index) {
     player.gemsCollected = 0;
     player.stepTimer = 0;
 
-    // Центрируем камеру сразу на спавне
-    camera.x = player.x * CELL_SIZE;
-    camera.y = player.y * CELL_SIZE;
+    cameraBounds = getCameraBounds(levelData.map);
+    followPlayerCamera();
 
     // Инициализация кристаллов уровня
     currentGems = levelData.gems.map((g, i) => ({
@@ -373,6 +449,7 @@ function setupLevel(index) {
     teleportCooldown = 0;
     shieldEnabled = typeof levelData.shield === 'boolean' ? levelData.shield : (currentLevelIndex >= SHIELD_FROM_LEVEL_INDEX || currentLevelIndex < FREE_SHIELD_LEVELS);
     shieldActive = shieldEnabled;
+    shieldFromAbility = false;
     shieldGrace = 0;
     mechanicTime = 0;
 
@@ -414,7 +491,8 @@ function setupLevel(index) {
             angle: initAngle,
             targetIdx: nextIdx,
             dir: (nextIdx >= startIdx) ? 1 : -1,
-            alertFlash: 0
+            alertFlash: 0,
+            frozenUntil: 0
         };
     });
 
@@ -422,7 +500,7 @@ function setupLevel(index) {
     playerInvisible = false;
     invisibilityTimer = 0;
     invisibilityMax = 5.0;
-    ghostInvisCooldown = 0;
+    skinAbilityReadyAt = {};
     caughtModalShown = false;
     rewardUsedThisLevel = false;
     wasCaughtThisLevel = false;
@@ -459,6 +537,7 @@ function updateTimerDisplay() {
 function onLevelComplete() {
     if (isGamePaused) return;
     isGamePaused = true;
+    activeSkinTrial = null;
     portal.active = false;
     if (window.YandexManager) window.YandexManager.gameplayStop();
 
@@ -473,8 +552,9 @@ function onLevelComplete() {
     }
 
     // Копилка кристаллов: начисляем ТОЛЬКО за новые пройденные уровни
+    const firstCompletion = !claimedGemLevelsSet.has(currentLevelIndex);
     let gemsEarned = 0;
-    if (!claimedGemLevelsSet.has(currentLevelIndex)) {
+    if (firstCompletion) {
         claimedGemLevelsSet.add(currentLevelIndex);
         gemsEarned = player.gemsCollected;
         gemsBalance += gemsEarned;
@@ -485,17 +565,15 @@ function onLevelComplete() {
     updateShieldHudButton();
 
     if (modalWalletInfoEl) {
-        if (gemsEarned > 0) {
-            modalWalletInfoEl.textContent = `+${gemsEarned} 💎 в копилку (Всего: ${gemsBalance} 💎)`;
-        } else {
-            modalWalletInfoEl.textContent = `Кристаллы уже получены (Всего: ${gemsBalance} 💎)`;
-        }
+        modalWalletInfoEl.textContent = gemsEarned > 0 ? `+${gemsEarned} 💎` : 'Уже получены';
+    }
+    if (modalWalletBalanceEl) {
+        modalWalletBalanceEl.textContent = `💎 ${gemsBalance}`;
     }
 
     const mins = Math.floor(levelSeconds / 60).toString().padStart(2, '0');
     const secs = (levelSeconds % 60).toString().padStart(2, '0');
     document.getElementById('modalTime').textContent = `${mins}:${secs}`;
-    document.getElementById('modalGems').textContent = `${player.gemsCollected} / ${currentGems.length}`;
 
     let stars = '⭐⭐⭐';
     if (levelSeconds > 90) stars = '⭐';
@@ -526,53 +604,92 @@ function onLevelComplete() {
         }
     }
 
-    if (currentLevelIndex === window.LEVELS.length - 1) {
-        document.getElementById('modalSubtitle').textContent = 'Потрясающе! Ты прошёл все подземелья!';
-        nextLevelBtn.textContent = 'Начать с начала 🔄';
-    } else {
-        document.getElementById('modalSubtitle').textContent = 'Отличная работа! Портал открыт!';
-        nextLevelBtn.textContent = 'Следующий уровень ➔';
-    }
+    const isFinalLevel = currentLevelIndex === window.LEVELS.length - 1;
+    modalSubtitleEl.hidden = !isFinalLevel;
+    nextLevelBtn.textContent = isFinalLevel ? 'Начать с начала 🔄' : 'Следующий уровень ➔';
 
+    const trialLevel = currentLevelIndex + 1;
+    const trial = SKIN_TRIALS[trialLevel];
+    skinTrialBtn.hidden = !firstCompletion || !trial || ownedSkinsSet.has(trial.skinId);
+    if (!skinTrialBtn.hidden) {
+        skinTrialTitleEl.textContent = `${trial.label} →`;
+        skinTrialNoteEl.textContent = `Бесплатная проба на ${trialLevel + 1}-м уровне`;
+        drawSkinTrialPreview(trial.skinId);
+    }
     victoryModal.style.display = 'flex';
 }
 
-// Клик по кнопке «Следующий уровень»
-nextLevelBtn.onclick = function(e) {
+function drawSkinTrialPreview(skinId) {
+    const size = 48;
+    const dpr = window.devicePixelRatio || 1;
+    skinTrialPreview.width = skinTrialPreview.height = size * dpr;
+    const preview = skinTrialPreview.getContext('2d');
+    if (!preview) return;
+    preview.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawHeroSprite(preview, skinId, size / 2, size / 2, 0, -0.26, performance.now(), { scale: 0.86 });
+}
+
+function getOfferedSkinTrial() {
+    const trial = SKIN_TRIALS[currentLevelIndex + 1];
+    return !skinTrialBtn.hidden && trial && !ownedSkinsSet.has(trial.skinId) ? trial : null;
+}
+
+// Переход с экрана победы, в том числе с пробным обликом.
+function advanceFromVictory(e, trySkin = false) {
     e.stopPropagation();
     e.preventDefault();
-    if (isAdvActive) return;
+    if (isAdvActive || victoryModal.style.display !== 'flex') return;
     isAdvActive = true;
+    if (skinTrialConfirm.open) skinTrialConfirm.close();
     victoryModal.style.display = 'none';
 
     // Фиксируем следующий уровень СРАЗУ, до асинхронного вызова рекламы
     const targetLevel = (currentLevelIndex + 1) % window.LEVELS.length;
 
-    if (window.YandexManager) {
-        window.YandexManager.showFullscreen({
-            onClose: () => {
-                isAdvActive = false;
-                setupLevel(targetLevel);
-            }
-        });
-    } else {
+    const trialSkin = trySkin ? getOfferedSkinTrial()?.skinId || null : null;
+    const startNextLevel = () => {
         isAdvActive = false;
+        activeSkinTrial = trialSkin;
         setupLevel(targetLevel);
+    };
+    if (window.YandexManager) window.YandexManager.showFullscreen({ onClose: startNextLevel });
+    else startNextLevel();
+}
+
+nextLevelBtn.onclick = e => {
+    const trial = getOfferedSkinTrial();
+    if (!trial) {
+        advanceFromVictory(e);
+        return;
     }
+    if (isAdvActive || skinTrialConfirm.open || victoryModal.style.display !== 'flex') return;
+    skinTrialConfirmTitle.textContent = trial.label + '?';
+    skinTrialConfirm.showModal();
 };
+skinTrialBtn.onclick = e => advanceFromVictory(e, true);
+document.getElementById('confirmTrySkinBtn').onclick = e => advanceFromVictory(e, true);
+document.getElementById('confirmSkipSkinBtn').onclick = e => advanceFromVictory(e);
+
+function getActiveSkin() {
+    return activeSkinTrial || selectedSkin;
+}
 
 // =======================================================
 // КОПИЛКА, МАГАЗИН СКИНОВ И ПОКУПКА ЩИТА
 // =======================================================
-function persistProgress() {
-    if (!window.YandexManager) return;
-    window.YandexManager.saveProgress(unlockedLevel, Array.from(cleanLevelsSet), {
+function getEconomyProgress() {
+    return {
         gemsBalance,
         claimedGemLevels: Array.from(claimedGemLevelsSet),
         ownedSkins: Array.from(ownedSkinsSet),
         selectedSkin,
         shieldCount
-    });
+    };
+}
+
+function persistProgress() {
+    if (!window.YandexManager) return;
+    window.YandexManager.saveProgress(unlockedLevel, Array.from(cleanLevelsSet), getEconomyProgress());
 }
 
 function hasAffordableNewSkin() {
@@ -586,16 +703,18 @@ function updateShopDot() {
 }
 
 function updateHubCardData() {
-    if (hubGemsBalanceEl) hubGemsBalanceEl.textContent = gemsBalance;
+    if (hubGemsBalanceEl) hubGemsBalanceEl.textContent = `💎 ${gemsBalance}`;
     if (hubSkinsSubEl) {
-        const curSkin = SKINS.find(s => s.id === selectedSkin) || SKINS[0];
-        hubSkinsSubEl.textContent = `Надет: ${curSkin.name} • ${ownedSkinsSet.size} / ${SKINS.length}`;
+        const curSkin = SKINS.find(s => s.id === getActiveSkin()) || SKINS[0];
+        hubSkinsSubEl.textContent = activeSkinTrial
+            ? `На пробе: ${curSkin.name}`
+            : `Герой: ${curSkin.name} • ${ownedSkinsSet.size} / ${SKINS.length}`;
     }
     if (hubShopSubEl) {
-        hubShopSubEl.textContent = `Щитов: ${shieldCount}/${MAX_SHIELD_STOCK} • Облики и защита`;
+        hubShopSubEl.textContent = `Щитов: ${shieldCount}/${MAX_SHIELD_STOCK} • Герои и защита`;
     }
     const total = window.LEVELS.length;
-    const completedCount = UNLOCK_ALL_LEVELS_FOR_TEST ? cleanLevelsSet.size : Math.min(unlockedLevel, total);
+    const completedCount = Math.min(unlockedLevel, total);
     if (hubLevelsSubEl) hubLevelsSubEl.textContent = `Пройдено: ${completedCount} / ${total}`;
     if (hubLevelsFillEl) hubLevelsFillEl.style.width = `${Math.round((completedCount / Math.max(1, total)) * 100)}%`;
 }
@@ -605,10 +724,27 @@ function openHubModal() {
     wasPausedBeforeHub = isGamePaused;
     isGamePaused = true;
     if (window.YandexManager) window.YandexManager.gameplayStop();
+    showHubModal();
+}
+
+function showHubModal() {
     updateHubCardData();
     updateShopDot();
     hubModal.style.display = 'flex';
     startShopPreviewLoop();
+}
+
+function hideHubForSubmenu(modal) {
+    if (!hubModal || hubModal.style.display !== 'flex') return;
+    hubSubmenu = modal;
+    hubModal.style.display = 'none';
+}
+
+function finishHubSubmenu(modal, returnToHub = true) {
+    if (hubSubmenu !== modal) return false;
+    hubSubmenu = null;
+    if (returnToHub) showHubModal();
+    return true;
 }
 
 function closeHubModal() {
@@ -638,100 +774,121 @@ if (hubModal) {
         if (e.target === hubModal) closeHubModal();
     });
 }
-if (hubSkinsBtn) {
-    hubSkinsBtn.onclick = () => {
-        if (hubModal) hubModal.style.display = 'none';
-        isGamePaused = wasPausedBeforeHub;
-        openSkinsModal();
-    };
-}
-if (hubShopBtn) {
-    hubShopBtn.onclick = () => {
-        if (hubModal) hubModal.style.display = 'none';
-        isGamePaused = wasPausedBeforeHub;
-        openShopModal();
-    };
-}
-if (hubLevelsBtn) {
-    hubLevelsBtn.onclick = () => {
-        if (hubModal) hubModal.style.display = 'none';
-        isGamePaused = wasPausedBeforeHub;
-        openLevelsModal();
-    };
-}
-if (hubSettingsBtn) {
-    hubSettingsBtn.onclick = () => {
-        if (hubModal) hubModal.style.display = 'none';
-        isGamePaused = wasPausedBeforeHub;
-        openSettingsModal();
-    };
+if (hubSkinsBtn) hubSkinsBtn.onclick = openSkinsModal;
+if (hubShopBtn) hubShopBtn.onclick = openShopModal;
+if (hubLevelsBtn) hubLevelsBtn.onclick = openLevelsModal;
+if (hubSettingsBtn) hubSettingsBtn.onclick = openSettingsModal;
+
+function getAbilityCooldown(skin) {
+    return Math.max(0, (skinAbilityReadyAt[skin] || 0) - mechanicTime);
 }
 
-function updateGhostAbilityButton() {
-    if (!ghostAbilityBtn || !ghostAbilityBadgeEl) return;
-    const isGhostEquipped = selectedSkin === 'ghost';
-    ghostAbilityBtn.style.display = isGhostEquipped ? 'flex' : 'none';
-    if (!isGhostEquipped) return;
+function getTimedAbilityRemaining(skin) {
+    const { duration, cooldown } = SKIN_ABILITIES[skin];
+    return Math.max(0, getAbilityCooldown(skin) - (cooldown - duration));
+}
 
-    ghostAbilityBtn.classList.remove('active', 'cooldown');
-    if (playerInvisible && invisibilityTimer > 0 && ghostInvisCooldown > 0) {
-        ghostAbilityBtn.classList.add('active');
-        ghostAbilityBadgeEl.textContent = `${Math.ceil(invisibilityTimer)}с`;
-        ghostAbilityBtn.title = `Невидимость активна (${invisibilityTimer.toFixed(1)}с)`;
-    } else if (ghostInvisCooldown > 0) {
-        ghostAbilityBtn.classList.add('cooldown');
-        ghostAbilityBadgeEl.textContent = `${Math.ceil(ghostInvisCooldown)}с`;
-        ghostAbilityBtn.title = `Перезарядка: ${ghostInvisCooldown.toFixed(1)}с`;
-    } else {
-        ghostAbilityBadgeEl.textContent = 'F';
-        ghostAbilityBtn.title = 'Невидимость 2 сек (F) • перезарядка 8 сек';
+function updateSkinAbilityButton() {
+    const skin = getActiveSkin();
+    const ability = SKIN_ABILITIES[skin];
+    skinAbilityBtn.hidden = !ability;
+    if (!ability) return;
+
+    if (skinAbilityBtn.dataset.skin !== skin) {
+        skinAbilityBtn.dataset.skin = skin;
+        skinAbilityIconEl.setAttribute('d', ability.icon);
+    }
+
+    const cooldown = getAbilityCooldown(skin);
+    const remaining = ability.duration ? getTimedAbilityRemaining(skin) : 0;
+    const shieldUp = skin === 'golden' && shieldFromAbility && shieldActive;
+    skinAbilityBtn.classList.toggle('active', remaining > 0 || shieldUp);
+    skinAbilityBtn.classList.toggle('cooldown', cooldown > 0 && remaining <= 0 && !shieldUp);
+    const badge = remaining > 0 ? `${Math.ceil(remaining)}с`
+        : shieldUp ? '✓' : cooldown > 0 ? `${Math.ceil(cooldown)}с` : 'F';
+    if (skinAbilityBadgeEl.textContent !== badge) skinAbilityBadgeEl.textContent = badge;
+    const effect = ability.duration ? `${ability.duration} сек` : '1 щит';
+    const status = shieldUp ? ' • щит активен' : cooldown > 0 ? ` • перезарядка: ${Math.ceil(cooldown)} сек` : '';
+    const label = `${ability.name} (F) • ${effect}${status}`;
+    if (skinAbilityBtn.title !== label) {
+        skinAbilityBtn.title = label;
+        skinAbilityBtn.setAttribute('aria-label', label);
     }
 }
 
-function tryUseGhostInvis() {
-    if (selectedSkin !== 'ghost') return;
-    if (isAdvActive || isGamePaused || caughtModalShown || victoryModal.style.display === 'flex') return;
-    if (ghostInvisCooldown > 0) return;
+function freezeNearestGuard(ability) {
+    let nearest = null;
+    let nearestDist = Infinity;
+    for (const guard of guards) {
+        const distance = Math.hypot(guard.x - player.x, guard.y - player.y);
+        if (distance <= ability.range && distance < nearestDist) {
+            nearest = guard;
+            nearestDist = distance;
+        }
+    }
+    if (!nearest) return false;
 
-    if (GHOST_INVIS_TIME > invisibilityTimer) {
-        invisibilityTimer = GHOST_INVIS_TIME;
-        invisibilityMax = GHOST_INVIS_TIME;
-    }
-    playerInvisible = true;
-    ghostInvisCooldown = GHOST_INVIS_COOLDOWN;
-    if (window.sounds && typeof window.sounds.playOrbSound === 'function') {
-        window.sounds.playOrbSound();
-    }
-    spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, '#22d3ee', 20);
-    updateGhostAbilityButton();
+    nearest.frozenUntil = mechanicTime + ability.duration;
+    spawnSparkles(nearest.x * CELL_SIZE, nearest.y * CELL_SIZE, ability.color, 18);
+    return true;
 }
 
-if (ghostAbilityBtn) {
-    ghostAbilityBtn.onclick = (e) => {
-        e.stopPropagation();
-        tryUseGhostInvis();
-    };
+function tryUseSkinAbility() {
+    const skin = getActiveSkin();
+    const ability = SKIN_ABILITIES[skin];
+    if (!ability || isAdvActive || isGamePaused || caughtModalShown || victoryModal.style.display === 'flex') return;
+    if (getAbilityCooldown(skin) > 0) return;
+
+    switch (skin) {
+        case 'golden':
+            if (shieldActive || shieldGrace > 0) return;
+            armShield(true);
+            break;
+        case 'ghost':
+            if (ability.duration > invisibilityTimer) {
+                invisibilityTimer = ability.duration;
+                invisibilityMax = ability.duration;
+            }
+            playerInvisible = true;
+            break;
+        case 'mage':
+            if (!freezeNearestGuard(ability)) return;
+            break;
+    }
+
+    skinAbilityReadyAt[skin] = mechanicTime + ability.cooldown;
+    if (skin !== 'golden') {
+        if (window.sounds) window.sounds.playOrbSound();
+        spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, ability.color, 20);
+    }
+    updateSkinAbilityButton();
 }
+
+skinAbilityBtn.onclick = (e) => {
+    e.stopPropagation();
+    tryUseSkinAbility();
+};
 
 function updateShieldHudButton() {
     if (!shieldHudBtn || !shieldHudTextEl) return;
+    shieldHudTextEl.textContent = String(shieldCount);
+    if (shieldHudGraceEl) {
+        shieldHudGraceEl.hidden = shieldGrace <= 0;
+        if (shieldGrace > 0) shieldHudGraceEl.textContent = `${Math.ceil(shieldGrace)}с`;
+    }
     shieldHudBtn.classList.remove('active', 'has-stock', 'empty');
     if (shieldGrace > 0) {
         shieldHudBtn.classList.add('active');
-        shieldHudTextEl.textContent = `${Math.ceil(shieldGrace)}с`;
         shieldHudBtn.title = `Неуязвимость (${shieldGrace.toFixed(1)}с)`;
     } else if (shieldEnabled && shieldActive) {
         shieldHudBtn.classList.add('active');
-        shieldHudTextEl.textContent = shieldCount > 0 ? String(shieldCount) : '✓';
         shieldHudBtn.title = 'Щит активен';
     } else if (shieldCount > 0) {
         shieldHudBtn.classList.add('has-stock');
-        shieldHudTextEl.textContent = String(shieldCount);
-        shieldHudBtn.title = `Активировать щит (${shieldCount} шт.) • E / Q`;
+        shieldHudBtn.title = `Активировать щит (${shieldCount} шт.) • E`;
     } else {
         shieldHudBtn.classList.add('empty');
-        shieldHudTextEl.textContent = '0';
-        shieldHudBtn.title = `Купить щит за ${SHIELD_PRICE} 💎 • E / Q`;
+        shieldHudBtn.title = `Купить щит за ${SHIELD_PRICE} 💎 • E`;
     }
 }
 
@@ -757,8 +914,9 @@ function startShopPreviewLoop() {
                 }
                 hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
                 hctx.clearRect(0, 0, size, size);
-                drawHeroSprite(hctx, selectedSkin, size / 2, size / 2 + 2, now * 0.005, Math.sin(now * 0.0014) * 0.45 - Math.PI * 0.12, now, {
+                drawHeroSprite(hctx, getActiveSkin(), size / 2, size / 2 + 2, now * 0.005, Math.sin(now * 0.0014) * 0.45 - Math.PI * 0.12, now, {
                     scale: 1.32,
+                    hasShield: shieldActive,
                     isInvisible: false,
                     isGrace: false
                 });
@@ -809,14 +967,15 @@ function renderSkinsIntoGrid(gridEl) {
 
     SKINS.forEach(skin => {
         const owned = ownedSkinsSet.has(skin.id);
-        const selected = selectedSkin === skin.id;
+        const selected = !activeSkinTrial && selectedSkin === skin.id;
+        const ability = SKIN_ABILITIES[skin.id];
         const canBuy = !owned && gemsBalance >= skin.price;
 
         const card = document.createElement('div');
         card.className = 'skin-card'
             + (owned ? ' owned' : '')
             + (selected ? ' selected' : '')
-            + (skin.perkTitle ? ' has-perk' : '');
+            + (ability ? ' has-perk' : '');
 
         const preview = document.createElement('canvas');
         preview.className = 'skin-preview-canvas';
@@ -831,25 +990,25 @@ function renderSkinsIntoGrid(gridEl) {
         condEl.textContent = owned ? 'Открыт' : skin.condText;
 
         let perkEl = null;
-        if (skin.perkTitle) {
+        if (ability) {
             perkEl = document.createElement('div');
             perkEl.className = 'skin-perk-box';
-            const statsHtml = Array.isArray(skin.perkStats)
-                ? `<div class="skin-perk-stats">${skin.perkStats.map(st => `<span class="skin-perk-chip">${st}</span>`).join('')}</div>`
-                : '';
-            perkEl.innerHTML = `<div class="skin-perk-title">${skin.perkTitle}</div>${statsHtml}`;
+            const effect = ability.duration ? `${ability.duration} сек` : '1 щит';
+            const speed = ability.speedMultiplier ? `+${Math.round((ability.speedMultiplier - 1) * 100)}% • ` : '';
+            perkEl.innerHTML = `<div class="skin-perk-title">✦ ${ability.name}</div><div class="skin-perk-stats"><span class="skin-perk-chip">${speed}${effect}</span></div>`;
         }
 
         const btn = document.createElement('button');
         btn.className = 'modal-btn skin-action-btn';
         if (selected) {
             btn.classList.add('selected-btn');
-            btn.textContent = '✓ Надето';
+            btn.textContent = '✓ Выбран';
             btn.disabled = true;
         } else if (owned) {
             btn.classList.add('equip-btn');
-            btn.textContent = 'Надеть';
+            btn.textContent = 'Выбрать';
             btn.onclick = () => {
+                activeSkinTrial = null;
                 selectedSkin = skin.id;
                 if (window.sounds) window.sounds.playBuySound();
                 persistProgress();
@@ -863,6 +1022,7 @@ function renderSkinsIntoGrid(gridEl) {
                 if (gemsBalance < skin.price || ownedSkinsSet.has(skin.id)) return;
                 gemsBalance -= skin.price;
                 ownedSkinsSet.add(skin.id);
+                activeSkinTrial = null;
                 selectedSkin = skin.id;
                 if (window.sounds) window.sounds.playBuySound();
                 persistProgress();
@@ -901,7 +1061,8 @@ function renderShop() {
 }
 
 function openSkinsModal() {
-    if (!skinsModal || isAdvActive) return;
+    if (!skinsModal || isAdvActive || skinsModal.style.display === 'flex') return;
+    hideHubForSubmenu(skinsModal);
     wasPausedBeforeSkins = isGamePaused;
     isGamePaused = true;
     if (window.YandexManager) window.YandexManager.gameplayStop();
@@ -911,8 +1072,10 @@ function openSkinsModal() {
 }
 
 function closeSkinsModal() {
-    if (!skinsModal) return;
+    if (!skinsModal || skinsModal.style.display !== 'flex') return;
     skinsModal.style.display = 'none';
+    if (finishHubSubmenu(skinsModal)) return;
+
     const shopOpen = shopModal && shopModal.style.display === 'flex';
     if (!shopOpen) stopShopPreviewLoop();
     const otherOpen =
@@ -930,7 +1093,8 @@ function closeSkinsModal() {
 }
 
 function openShopModal() {
-    if (!shopModal || isAdvActive) return;
+    if (!shopModal || isAdvActive || shopModal.style.display === 'flex') return;
+    hideHubForSubmenu(shopModal);
     wasPausedBeforeShop = isGamePaused;
     isGamePaused = true;
     if (window.YandexManager) window.YandexManager.gameplayStop();
@@ -940,8 +1104,13 @@ function openShopModal() {
 }
 
 function closeShopModal() {
-    if (!shopModal) return;
+    if (!shopModal || shopModal.style.display !== 'flex') return;
     shopModal.style.display = 'none';
+    if (finishHubSubmenu(shopModal)) {
+        updateShieldHudButton();
+        return;
+    }
+
     const skinsOpen = skinsModal && skinsModal.style.display === 'flex';
     if (!skinsOpen) stopShopPreviewLoop();
     const otherOpen =
@@ -963,13 +1132,18 @@ function activateShieldFromStock() {
     if (shieldEnabled && shieldActive) return false;
     if (shieldCount <= 0) return false;
     shieldCount--;
+    armShield();
+    persistProgress();
+    return true;
+}
+
+function armShield(fromAbility = false) {
     shieldEnabled = true;
     shieldActive = true;
+    shieldFromAbility = fromAbility;
     if (window.sounds) window.sounds.playShieldActivateSound();
-    spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, '#38bdf8', 18);
-    persistProgress();
+    spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, fromAbility ? SKIN_ABILITIES.golden.color : '#38bdf8', 18);
     updateShieldHudButton();
-    return true;
 }
 
 function openBuyShieldModal() {
@@ -978,14 +1152,11 @@ function openBuyShieldModal() {
     isGamePaused = true;
     if (window.YandexManager) window.YandexManager.gameplayStop();
     const canAfford = gemsBalance >= SHIELD_PRICE;
-    if (buyShieldSubtitleEl) {
-        buyShieldSubtitleEl.textContent = canAfford
-            ? `Стоимость: ${SHIELD_PRICE} 💎 (У вас: ${gemsBalance} 💎)`
-            : `Недостаточно кристаллов: нужно ${SHIELD_PRICE} 💎 (У вас: ${gemsBalance} 💎)`;
-    }
+    buyShieldBalanceEl.textContent = `💎 ${gemsBalance}`;
+    buyShieldStatusEl.hidden = canAfford;
     if (confirmBuyShieldBtn) {
         confirmBuyShieldBtn.disabled = !canAfford;
-        confirmBuyShieldBtn.textContent = canAfford ? `Купить за ${SHIELD_PRICE} 💎` : `Нужно ${SHIELD_PRICE} 💎`;
+        confirmBuyShieldBtn.textContent = `Купить за ${SHIELD_PRICE} 💎`;
     }
     buyShieldModal.style.display = 'flex';
 }
@@ -1007,7 +1178,7 @@ function closeBuyShieldModal() {
 }
 
 function tryUseOrBuyShield() {
-    if (isAdvActive) return;
+    if (isAdvActive || isGamePaused) return;
     if (caughtModalShown || victoryModal.style.display === 'flex') return;
     if (shopModal && shopModal.style.display === 'flex') return;
     if (levelsModal && levelsModal.style.display === 'flex') return;
@@ -1108,11 +1279,12 @@ function resetConfirmState() {
         clearTimeout(resetConfirmTimer);
         resetConfirmTimer = null;
     }
-    if (resetProgressBtn) resetProgressBtn.textContent = '🗑️ Сбросить прогресс';
+    if (resetProgressBtn) resetProgressBtn.textContent = '🗑️ Сбросить прогресс уровней';
 }
 
 function openSettingsModal() {
-    if (!settingsModal || isAdvActive) return;
+    if (!settingsModal || isAdvActive || settingsModal.style.display === 'flex') return;
+    hideHubForSubmenu(settingsModal);
     wasPausedBeforeLevels = isGamePaused;
     isGamePaused = true;
     if (window.YandexManager) window.YandexManager.gameplayStop();
@@ -1122,9 +1294,10 @@ function openSettingsModal() {
 }
 
 function closeSettingsModal() {
-    if (!settingsModal) return;
+    if (!settingsModal || settingsModal.style.display !== 'flex') return;
     settingsModal.style.display = 'none';
     resetConfirmState();
+    if (finishHubSubmenu(settingsModal)) return;
     if (!caughtModalShown && victoryModal.style.display !== 'flex' && (!levelsModal || levelsModal.style.display !== 'flex') && (!shopModal || shopModal.style.display !== 'flex') && (!buyShieldModal || buyShieldModal.style.display !== 'flex')) {
         isGamePaused = wasPausedBeforeLevels;
         if (!isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
@@ -1147,25 +1320,21 @@ if (resetProgressBtn) {
     resetProgressBtn.onclick = () => {
         if (!resetConfirmArmed) {
             resetConfirmArmed = true;
-            resetProgressBtn.textContent = '⚠️ Нажмите ещё раз для сброса';
+            resetProgressBtn.textContent = '⚠️ Нажмите ещё раз для сброса уровней';
             resetConfirmTimer = setTimeout(resetConfirmState, 3500);
             return;
         }
         resetConfirmState();
         unlockedLevel = 0;
         cleanLevelsSet.clear();
-        gemsBalance = 0;
         claimedGemLevelsSet.clear();
-        ownedSkinsSet.clear();
-        ownedSkinsSet.add('knight');
-        selectedSkin = 'knight';
-        shieldCount = 0;
-        if (window.YandexManager && typeof window.YandexManager.resetProgress === 'function') {
-            window.YandexManager.resetProgress();
+        if (window.YandexManager) {
+            levelsResetAt = window.YandexManager.resetProgress(getEconomyProgress()).levelsResetAt;
         }
         updateShopDot();
         updateShieldHudButton();
         if (settingsModal) settingsModal.style.display = 'none';
+        finishHubSubmenu(settingsModal, false);
         setupLevel(0);
     };
 }
@@ -1241,7 +1410,7 @@ function renderLevelsGrid() {
 
             if (isUnlocked) {
                 btn.onclick = () => {
-                    closeLevelsModal();
+                    closeLevelsModal(false);
                     setupLevel(idx);
                 };
             }
@@ -1254,7 +1423,8 @@ function renderLevelsGrid() {
 }
 
 function openLevelsModal() {
-    if (!levelsModal || isAdvActive) return;
+    if (!levelsModal || isAdvActive || levelsModal.style.display === 'flex') return;
+    hideHubForSubmenu(levelsModal);
     wasPausedBeforeLevels = isGamePaused;
     isGamePaused = true;
     if (window.YandexManager) window.YandexManager.gameplayStop();
@@ -1262,9 +1432,10 @@ function openLevelsModal() {
     levelsModal.style.display = 'flex';
 }
 
-function closeLevelsModal() {
-    if (!levelsModal) return;
+function closeLevelsModal(returnToHub = true) {
+    if (!levelsModal || levelsModal.style.display !== 'flex') return;
     levelsModal.style.display = 'none';
+    if (finishHubSubmenu(levelsModal, returnToHub)) return;
     if (!caughtModalShown && victoryModal.style.display !== 'flex') {
         isGamePaused = wasPausedBeforeLevels;
         if (!isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
@@ -1274,7 +1445,7 @@ function closeLevelsModal() {
 if (levelsBtn) levelsBtn.onclick = openLevelsModal;
 if (levelTitleEl) levelTitleEl.onclick = openLevelsModal;
 if (hudChapterBarEl) hudChapterBarEl.onclick = openLevelsModal;
-if (closeLevelsBtn) closeLevelsBtn.onclick = closeLevelsModal;
+if (closeLevelsBtn) closeLevelsBtn.onclick = () => closeLevelsModal();
 if (levelsModal) {
     levelsModal.addEventListener('click', (e) => {
         if (e.target === levelsModal) closeLevelsModal();
@@ -1288,6 +1459,7 @@ if (levelsModal) {
 // Ломает щит: игрок не пойман, но получает короткую неуязвимость
 function breakShield() {
     shieldActive = false;
+    shieldFromAbility = false;
     shieldGrace = SHIELD_GRACE_TIME;
     spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, '#fbbf24', 26);
     spawnSparkles(player.x * CELL_SIZE, player.y * CELL_SIZE, '#7dd3fc', 16);
@@ -1309,18 +1481,13 @@ function onPlayerCaught() {
 
     if (window.sounds) window.sounds.playAlertSound();
 
-    const isDevInfinite = Boolean(window.YandexManager && window.YandexManager.isDevLocalMode());
-
-    // Обновляем кнопку «Продолжить» в зависимости от использования награды (в dev-режиме — безлимит)
-    if (rewardUsedThisLevel && !isDevInfinite) {
+    if (rewardUsedThisLevel) {
         continueInvisBtn.disabled = true;
         continueInvisBtn.textContent = '▶ Невидимость (уже использована)';
         continueInvisBtn.style.opacity = '0.5';
     } else {
         continueInvisBtn.disabled = false;
-        continueInvisBtn.textContent = isDevInfinite
-            ? '▶ 🧪 Тест: Невидимость 5 сек (∞)'
-            : '▶ 🎬 Продолжить (Невидимость 5 сек)';
+        continueInvisBtn.textContent = '▶ 🎬 Продолжить (Невидимость 5 сек)';
         continueInvisBtn.style.opacity = '1';
     }
 
@@ -1340,8 +1507,7 @@ function grantInvisibilityReward() {
 // Кнопка «Продолжить с невидимостью» (добровольный просмотр rewarded-рекламы)
 if (continueInvisBtn) {
     continueInvisBtn.onclick = function() {
-        const isDevInfinite = Boolean(window.YandexManager && window.YandexManager.isDevLocalMode());
-        if ((rewardUsedThisLevel && !isDevInfinite) || isAdvActive) return;
+        if (rewardUsedThisLevel || isAdvActive) return;
 
         if (!window.YandexManager) {
             continueInvisBtn.textContent = '▶ Реклама недоступна';
@@ -1372,7 +1538,7 @@ if (continueInvisBtn) {
                     isGamePaused = true;
                     continueInvisBtn.disabled = rewardUsedThisLevel;
                     if (adError === 'SDK_UNAVAILABLE') {
-                        continueInvisBtn.textContent = '▶ Реклама недоступна (локальный режим)';
+                        continueInvisBtn.textContent = '▶ Реклама недоступна';
                     }
                 }
             }
@@ -1416,10 +1582,11 @@ window.addEventListener('keydown', e => {
     keys[e.code] = true;
     keys[e.key.toLowerCase()] = true;
     if (window.sounds) window.sounds.init();
-    if (e.code === 'KeyE' || e.code === 'KeyQ') {
+    if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.code === 'KeyE') {
         tryUseOrBuyShield();
     } else if (e.code === 'KeyF') {
-        tryUseGhostInvis();
+        tryUseSkinAbility();
     }
 });
 window.addEventListener('keyup', e => {
@@ -1539,6 +1706,38 @@ document.addEventListener('visibilitychange', () => {
 // =======================================================
 let lastFrameTime = performance.now();
 
+function moveGuard(guard, dt) {
+    // Движение к текущей цели маршрута с мгновенным разворотом
+    const target = guard.path[guard.targetIdx];
+    const gdx = target.x - guard.x;
+    const gdy = target.y - guard.y;
+    const gdist = Math.hypot(gdx, gdy);
+    const moveStep = guard.speed * dt;
+
+    if (gdist <= moveStep) {
+        guard.x = target.x;
+        guard.y = target.y;
+        if (guard.path.length > 1) {
+            if (guard.loop) {
+                guard.targetIdx = (guard.targetIdx + 1) % guard.path.length;
+            } else {
+                let next = guard.targetIdx + guard.dir;
+                if (next >= guard.path.length || next < 0) {
+                    guard.dir *= -1;
+                    next = guard.targetIdx + guard.dir;
+                }
+                guard.targetIdx = next;
+            }
+            const nextTarget = guard.path[guard.targetIdx];
+            guard.angle = Math.atan2(nextTarget.y - guard.y, nextTarget.x - guard.x);
+        }
+    } else {
+        guard.x += (gdx / gdist) * moveStep;
+        guard.y += (gdy / gdist) * moveStep;
+        guard.angle = Math.atan2(gdy, gdx);
+    }
+}
+
 function update(dt) {
     if (isGamePaused) return;
 
@@ -1577,24 +1776,21 @@ function update(dt) {
         player.stepTimer = 0.2;
     }
 
-    const step = player.speed * dt;
+    const sprintTime = getActiveSkin() === 'rogue' ? Math.min(dt, getTimedAbilityRemaining('rogue')) : 0;
+    const step = player.speed * (dt + sprintTime * (SKIN_ABILITIES.rogue.speedMultiplier - 1));
     const nx = player.x + dx * step;
     const ny = player.y + dy * step;
 
     if (!isCollidingWithWall(nx, player.y, player.radius)) player.x = nx;
     if (!isCollidingWithWall(player.x, ny, player.radius)) player.y = ny;
 
-    // Плавная камера за игроком
-    let targetPx = player.x * CELL_SIZE;
-    let targetPy = player.y * CELL_SIZE;
     if (portalReveal) {
         // камера остаётся на игроке (без резких «заглядываний» в сторону портала); эффект рисуется на самом портале
         portalReveal.t += dt;
         if (portalReveal.t > 5.2) portalReveal = null;
     }
     updateIdleHint(dt);
-    camera.x += (targetPx - camera.x) * (dt * 8);
-    camera.y += (targetPy - camera.y) * (dt * 8);
+    followPlayerCamera(dt * 9);
 
     // --- Таймер невидимости и механик ---
     mechanicTime += dt;
@@ -1614,10 +1810,6 @@ function update(dt) {
             spawnSparkles((orb.x + 0.5) * CELL_SIZE, (orb.y + 0.5) * CELL_SIZE, '#a78bfa', 26);
             if (window.sounds) window.sounds.playOrbSound();
         }
-    }
-
-    if (ghostInvisCooldown > 0) {
-        ghostInvisCooldown = Math.max(0, ghostInvisCooldown - dt);
     }
 
     if (playerInvisible) {
@@ -1714,38 +1906,14 @@ function update(dt) {
 
     // --- Обновление охранников ---
     for (const guard of guards) {
-        // Движение к текущей цели маршрута с мгновенным разворотом
-        const target = guard.path[guard.targetIdx];
-        const gdx = target.x - guard.x;
-        const gdy = target.y - guard.y;
-        const gdist = Math.hypot(gdx, gdy);
-        const moveStep = guard.speed * dt;
-
-        if (gdist <= moveStep) {
-            guard.x = target.x;
-            guard.y = target.y;
-            if (guard.path.length > 1) {
-                if (guard.loop) {
-                    guard.targetIdx = (guard.targetIdx + 1) % guard.path.length;
-                } else {
-                    let next = guard.targetIdx + guard.dir;
-                    if (next >= guard.path.length || next < 0) {
-                        guard.dir *= -1;
-                        next = guard.targetIdx + guard.dir;
-                    }
-                    guard.targetIdx = next;
-                }
-                const nextTarget = guard.path[guard.targetIdx];
-                guard.angle = Math.atan2(nextTarget.y - guard.y, nextTarget.x - guard.x);
-            }
-        } else {
-            guard.x += (gdx / gdist) * moveStep;
-            guard.y += (gdy / gdist) * moveStep;
-            guard.angle = Math.atan2(gdy, gdx);
-        }
+        const moveTime = Math.min(dt, Math.max(0, mechanicTime - guard.frozenUntil));
+        if (moveTime > 0) moveGuard(guard, moveTime);
 
         // Мигание тревоги затухает
         if (guard.alertFlash > 0) guard.alertFlash -= dt * 3;
+
+        // Замороженный страж безопасен и при касании, и в луче.
+        if (guard.frozenUntil > mechanicTime) continue;
 
         // --- Проверка обнаружения игрока ---
         if (!playerInvisible) {
@@ -1853,78 +2021,183 @@ function update(dt) {
 // =======================================================
 // ОТРИСОВКА (RENDER)
 // =======================================================
+// Варианты камня рисуются один раз и используются на всех уровнях.
+const dungeonTiles = { floor: [], wall: [], wallFace: [] };
+
+function paintStoneBlock(c, x, y, w, h, random, wall) {
+    const tone = (wall ? 30 : 15) + random() * (wall ? 8 : 4);
+    const stone = c.createLinearGradient(x, y, x + w * 0.6, y + h);
+    stone.addColorStop(0, `hsl(215 21% ${tone + 5}%)`);
+    stone.addColorStop(0.43, `hsl(216 23% ${tone}%)`);
+    stone.addColorStop(1, `hsl(220 25% ${tone - 4}%)`);
+    const chip = 1 + random() * 2.3;
+    c.beginPath();
+    c.moveTo(x + chip, y);
+    c.lineTo(x + w - 2, y);
+    c.lineTo(x + w, y + 2);
+    c.lineTo(x + w - 1, y + h - chip);
+    c.lineTo(x + w - chip - 1, y + h);
+    c.lineTo(x + 2, y + h - 0.5);
+    c.lineTo(x, y + h - 2.5);
+    c.lineTo(x + 0.5, y + chip);
+    c.closePath();
+    c.fillStyle = stone;
+    c.fill();
+    c.strokeStyle = wall ? 'rgba(186, 202, 220, 0.16)' : 'rgba(140, 157, 180, 0.09)';
+    c.lineWidth = 0.8;
+    c.beginPath();
+    c.moveTo(x + 1.5, y + h * 0.65);
+    c.lineTo(x + 1.5, y + chip);
+    c.lineTo(x + chip, y + 0.7);
+    c.lineTo(x + w - 2, y + 0.7);
+    c.stroke();
+
+    // Мелкие сколы и вкрапления держим в пределах плиты.
+    for (let i = 0; i < (wall ? 22 : 16); i++) {
+        const fx = x + 3 + random() * Math.max(0, w - 6);
+        const fy = y + 3 + random() * (h - 6);
+        c.fillStyle = i % 3 === 0 ? 'rgba(193, 207, 224, 0.09)' : 'rgba(5, 9, 16, 0.19)';
+        c.fillRect(fx, fy, 0.6 + random() * 1.8, 0.7 + random());
+    }
+    if (w > 22 && random() < (wall ? 0.35 : 0.45)) {
+        const cut = x + w * (0.35 + random() * 0.3);
+        c.strokeStyle = 'rgba(4, 8, 15, 0.34)';
+        c.lineWidth = 0.9;
+        c.beginPath();
+        c.moveTo(cut, y + h - 1);
+        c.lineTo(cut - 2, y + h * 0.67);
+        c.lineTo(cut + 2, y + h * 0.48);
+        c.lineTo(cut + 1, y + h * 0.30);
+        c.stroke();
+    }
+}
+
+function makeDungeonTile(kind, variant) {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = CELL_SIZE;
+    const c = tile.getContext('2d');
+    const wall = kind !== 'floor';
+    let seed = variant + (wall ? 47 : 17);
+    const random = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+    };
+
+    c.fillStyle = wall ? '#171f2d' : '#0c131e';
+    c.fillRect(0, 0, CELL_SIZE, CELL_SIZE);
+
+    const rows = wall ? [0, 18, 36, kind === 'wallFace' ? CELL_SIZE - WALL_DEPTH : CELL_SIZE] : [0, 31, CELL_SIZE];
+    for (let row = 0; row < rows.length - 1; row++) {
+        const top = rows[row] + 1;
+        const height = rows[row + 1] - top - 0.8;
+        const seam = row % 2 ? 15 + Math.floor(random() * 13) : 31 + Math.floor(random() * 14);
+        paintStoneBlock(c, 0.7, top, seam - 1.3, height, random, wall);
+        paintStoneBlock(c, seam + 0.7, top, CELL_SIZE - seam - 1.4, height, random, wall);
+    }
+    if (kind === 'wallFace') {
+        const edgeY = CELL_SIZE - WALL_DEPTH;
+        const face = c.createLinearGradient(0, edgeY, 0, CELL_SIZE);
+        face.addColorStop(0, '#283346');
+        face.addColorStop(1, '#141d2b');
+        c.fillStyle = face;
+        c.fillRect(0, edgeY, CELL_SIZE, WALL_DEPTH);
+        c.fillStyle = '#566579';
+        c.fillRect(0, edgeY, CELL_SIZE, 1);
+        c.fillStyle = '#0a111d';
+        c.fillRect(0, CELL_SIZE - 1.5, CELL_SIZE, 1.5);
+        c.fillRect(19 + 2 * variant, edgeY + 2, 1, WALL_DEPTH - 3);
+    }
+    return tile;
+}
+
+function getDungeonTile(kind, x, y) {
+    const hash = Math.imul(x + 19, 374761393) ^ Math.imul(y + 31, 668265263);
+    const variant = (hash ^ (hash >>> 13)) & 7;
+    const tiles = dungeonTiles[kind];
+    if (!tiles[variant]) tiles[variant] = makeDungeonTile(kind, variant);
+    return tiles[variant];
+}
+
 function drawFloor(x, y) {
-    const px = x * CELL_SIZE;
-    const py = y * CELL_SIZE;
-
-    const grad = ctx.createLinearGradient(px, py, px + CELL_SIZE, py + CELL_SIZE);
-    grad.addColorStop(0, '#1b2333');
-    grad.addColorStop(1, '#121824');
-    ctx.fillStyle = grad;
-    ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
-
-    ctx.strokeStyle = '#0a0d14';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(px, py, CELL_SIZE, CELL_SIZE);
+    ctx.drawImage(getDungeonTile('floor', x, y), x * CELL_SIZE, y * CELL_SIZE);
 }
 
 function drawWall(x, y, curMap) {
     const px = x * CELL_SIZE;
     const py = y * CELL_SIZE;
-    const hasFloorBelow = (y + 1 < curMap.length && curMap[y + 1][x] !== 1);
-
-    const topGrad = ctx.createLinearGradient(px, py, px + CELL_SIZE, py + CELL_SIZE);
-    topGrad.addColorStop(0, '#475569');
-    topGrad.addColorStop(1, '#334155');
-    ctx.fillStyle = topGrad;
-    ctx.fillRect(px, py, CELL_SIZE, CELL_SIZE);
-
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(px, py, CELL_SIZE, CELL_SIZE);
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(px + 1, py + CELL_SIZE - 1);
-    ctx.lineTo(px + 1, py + 1);
-    ctx.lineTo(px + CELL_SIZE - 1, py + 1);
-    ctx.stroke();
-
-    if (hasFloorBelow) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
-        ctx.fillRect(px, py + CELL_SIZE - WALL_DEPTH, CELL_SIZE, WALL_DEPTH);
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(px, py + CELL_SIZE - WALL_DEPTH, CELL_SIZE, WALL_DEPTH);
-    }
+    const exposedFace = curMap[y + 1]?.[x] !== 1;
+    ctx.drawImage(getDungeonTile(exposedFace ? 'wallFace' : 'wall', x, y), px, py);
+    // Тонкая окантовка лишь по открытому краю кладки.
+    ctx.fillStyle = 'rgba(151, 177, 206, 0.24)';
+    if (curMap[y - 1]?.[x] !== 1) ctx.fillRect(px, py, CELL_SIZE, 1.5);
+    if (curMap[y][x - 1] !== 1) ctx.fillRect(px, py, 1.5, CELL_SIZE);
 }
 
 function drawTorch(x, y, time) {
-    const px = x * CELL_SIZE + CELL_SIZE / 2;
-    const py = y * CELL_SIZE + CELL_SIZE / 2;
-    const flicker = Math.sin(time * 12) * 2.5;
+    const px = (x + 0.5) * CELL_SIZE;
+    const py = (y + 0.5) * CELL_SIZE;
+    const phase = time * 11 + x * 1.7 + y * 2.3;
+    const flicker = Math.sin(phase) * 1.7 + Math.sin(phase * 1.8) * 0.8;
+    const radius = 98 + flicker * 2;
 
-    const glow = ctx.createRadialGradient(px, py, 4, px, py, 75);
-    glow.addColorStop(0, 'rgba(255, 170, 50, 0.4)');
-    glow.addColorStop(0.5, 'rgba(255, 90, 10, 0.12)');
-    glow.addColorStop(1, 'transparent');
+    const glow = ctx.createRadialGradient(px, py - 7, 1, px, py - 7, radius);
+    glow.addColorStop(0, 'rgba(255, 182, 75, 0.43)');
+    glow.addColorStop(0.26, 'rgba(250, 151, 50, 0.22)');
+    glow.addColorStop(0.65, 'rgba(255, 119, 31, 0.08)');
+    glow.addColorStop(1, 'rgba(255, 119, 31, 0)');
     ctx.fillStyle = glow;
+    ctx.fillRect(px - radius, py - 7 - radius, radius * 2, radius * 2);
+
+    ctx.save();
+    ctx.translate(px, py);
+    // Кованая настенная пластина и чаша.
     ctx.beginPath();
-    ctx.arc(px, py, 75, 0, Math.PI * 2);
+    ctx.ellipse(0, 5, 8, 12, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#14151b';
+    ctx.fill();
+    ctx.strokeStyle = '#776350';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#bc9465';
+    ctx.fillRect(-1, 12, 2, 2);
+    ctx.beginPath();
+    ctx.moveTo(-10, -1);
+    ctx.lineTo(10, -1);
+    ctx.lineTo(5, 5);
+    ctx.lineTo(-5, 5);
+    ctx.closePath();
+    ctx.fillStyle = '#523c31';
+    ctx.fill();
+    ctx.strokeStyle = '#c58b50';
+    ctx.stroke();
+
+    const flame = ctx.createLinearGradient(0, -22, 0, 1);
+    flame.addColorStop(0, '#ffe19a');
+    flame.addColorStop(0.6, '#ff9b35');
+    flame.addColorStop(1, '#e55324');
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(-10, -2, -8, -10, -4 + flicker, -13);
+    ctx.quadraticCurveTo(1, -15, flicker, -23);
+    ctx.bezierCurveTo(10, -15, 12, -3, 0, 0);
+    ctx.fillStyle = flame;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, -1);
+    ctx.quadraticCurveTo(-5, -3, flicker * 0.5, -13);
+    ctx.quadraticCurveTo(7, -4, 0, -1);
+    ctx.fillStyle = '#fff1b6';
     ctx.fill();
 
-    ctx.fillStyle = '#fde047';
-    ctx.beginPath();
-    ctx.arc(px, py, 5 + flicker * 0.3, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#ea580c';
-    ctx.beginPath();
-    ctx.arc(px, py + 1, 3, 0, Math.PI * 2);
-    ctx.fill();
+    // Искры поднимаются независимо у каждого факела.
+    for (let i = 0; i < 3; i++) {
+        const rise = (time * (0.72 + i * 0.08) + x * 0.17 + y * 0.13 + i / 3) % 1;
+        ctx.globalAlpha = (1 - rise) * 0.72;
+        ctx.fillStyle = '#ffc279';
+        ctx.fillRect(Math.sin(phase * 0.23 + i * 2) * (2 + rise * 9), -17 - rise * 23, 1.6, 1.8);
+    }
+    ctx.restore();
 }
-
 
 // --- Ненавязчивая подсказка: после долгого бездействия рядом с героем мягко появляется стрелка по маршруту ---
 function findObjectivePath(only) {
@@ -2440,10 +2713,76 @@ function drawDoor(door, timeNow) {
 }
 
 // Отрисовка героя по выбранному скину (используется и в игре, и в превью магазина)
+// Щит вытянут по направлению взгляда героя (вдоль +X).
+const HERO_SHIELD_EDGE = new Path2D('M-10 -9 Q-6 -10 0 -10 Q9 -9 15 0 Q9 9 0 10 Q-6 10 -10 9 Q-8 0 -10 -9Z');
+const HERO_SHIELD_FACE = new Path2D('M-7 -7 Q-3 -8 1 -7.5 Q7 -7 11.5 0 Q7 7 1 7.5 Q-3 8 -7 7 Q-5.5 0 -7 -7Z');
+
+function drawHeroShield(c, bounce, timeNow, active, gilded = false) {
+    c.save();
+    c.translate(5, -18);
+    c.rotate(-0.16 + Math.sin(bounce) * 0.055);
+
+    // Окантовка с тёмным внешним контуром.
+    const rim = c.createLinearGradient(-6, -10, 9, 10);
+    rim.addColorStop(0, active || gilded ? '#fff1bd' : '#cbd5e1');
+    rim.addColorStop(0.5, active || gilded ? '#d99a36' : '#879bb4');
+    rim.addColorStop(1, active || gilded ? '#845125' : '#3d4e66');
+    c.lineJoin = 'round';
+    c.lineWidth = 2.7;
+    c.strokeStyle = '#0b1220';
+    c.stroke(HERO_SHIELD_EDGE);
+    c.fillStyle = rim;
+    c.fill(HERO_SHIELD_EDGE);
+
+    const enamel = c.createLinearGradient(-5, -7, 8, 8);
+    enamel.addColorStop(0, active ? '#38bdf8' : '#40658b');
+    enamel.addColorStop(0.48, active ? '#155cc3' : '#253d63');
+    enamel.addColorStop(1, '#102143');
+    c.fillStyle = enamel;
+    c.fill(HERO_SHIELD_FACE);
+    c.strokeStyle = active ? '#bae6fd' : '#627b99';
+    c.lineWidth = 0.75;
+    c.stroke(HERO_SHIELD_FACE);
+
+    // Центральный кристалл и светлая грань.
+    if (active) {
+        c.shadowColor = '#38bdf8';
+        c.shadowBlur = 6 + Math.sin(timeNow * 0.006) * 2;
+    }
+    c.beginPath();
+    c.moveTo(-4.5, 0);
+    c.lineTo(0.5, -4.2);
+    c.lineTo(6, 0);
+    c.lineTo(0.5, 4.2);
+    c.closePath();
+    c.fillStyle = active ? '#7dd3fc' : '#8ca6bf';
+    c.fill();
+    c.shadowBlur = 0;
+    c.beginPath();
+    c.moveTo(-4.5, 0);
+    c.lineTo(0.5, -4.2);
+    c.lineTo(0.5, 0);
+    c.closePath();
+    c.fillStyle = active ? '#ecfeff' : '#cbd5e1';
+    c.fill();
+
+    c.beginPath();
+    c.arc(-6.5, -7.4, 1.1, 0, Math.PI * 2);
+    c.moveTo(-5.4, 7.4);
+    c.arc(-6.5, 7.4, 1.1, 0, Math.PI * 2);
+    c.fillStyle = active || gilded ? '#fff0ba' : '#dbeafe';
+    c.fill();
+    c.restore();
+}
+
+const mageSprite = new Image();
+mageSprite.src = 'frontend/img/mage.png?v=91';
+
 function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
     const scale = opts.scale || 1;
     const isInvis = Boolean(opts.isInvisible);
     const isGrace = Boolean(opts.isGrace);
+    const hasShield = Boolean(opts.hasShield);
     const skin = skinId || 'knight';
     const b = Math.abs(Math.sin(bounce)) * 3.5;
 
@@ -2466,6 +2805,20 @@ function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
         c.globalAlpha = 0.45 + Math.abs(Math.sin(timeNow * 0.02)) * 0.4;
     } else if (skin === 'ghost') {
         c.globalAlpha = 0.78 + Math.sin(timeNow * 0.004) * 0.1;
+    }
+
+    if (skin === 'mage' && mageSprite.naturalWidth > 0) {
+        c.save();
+        if (Math.cos(angle) < 0) c.scale(-1, 1);
+        c.drawImage(mageSprite, -17.5, -31, 35, 46);
+        c.restore();
+
+        if (hasShield) {
+            c.rotate(angle);
+            drawHeroShield(c, bounce, timeNow, true);
+        }
+        c.restore();
+        return;
     }
 
     // 3. Поворот в сторону движения
@@ -2590,6 +2943,7 @@ function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
             c.restore();
         });
 
+        if (hasShield) drawHeroShield(c, bounce, timeNow, true);
         c.restore();
         return;
     }
@@ -2656,138 +3010,7 @@ function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
         c.arc(7, -2.5, 1.1, 0, Math.PI * 2);
         c.arc(7, 2.5, 1.1, 0, Math.PI * 2);
         c.fill();
-        c.restore();
-        return;
-    }
-
-    // === СКИН: МАГ ===
-    if (skin === 'mage') {
-        const t = timeNow * 0.004;
-        const capeWave = Math.sin(bounce * 1.4) * 2.8;
-
-        // Развевающийся плащ с фиолетовым оттенком
-        c.beginPath();
-        c.moveTo(-4, -10.5);
-        c.quadraticCurveTo(-20 + capeWave, 0, -4, 10.5);
-        c.closePath();
-        const cloakGrad = c.createLinearGradient(-4, 0, -20, 0);
-        cloakGrad.addColorStop(0, isInvis ? '#0284c7' : '#312e81');
-        cloakGrad.addColorStop(1, isInvis ? '#0369a1' : '#1e1b4b');
-        c.fillStyle = cloakGrad;
-        c.fill();
-        c.strokeStyle = isInvis ? '#7dd3fc' : '#fbbf24';
-        c.lineWidth = 1.2;
-        c.stroke();
-
-        // Мантия и золотая оторочка плеч
-        const robeGrad = c.createRadialGradient(-2, -2, 2, 0, 0, 13);
-        robeGrad.addColorStop(0, isInvis ? '#38bdf8' : '#3b82f6');
-        robeGrad.addColorStop(0.7, isInvis ? '#0369a1' : '#1d4ed8');
-        robeGrad.addColorStop(1, isInvis ? '#0c4a6e' : '#1e1b4b');
-        c.beginPath();
-        c.arc(0, 0, 12.2, 0, Math.PI * 2);
-        c.fillStyle = robeGrad;
-        c.fill();
-        c.strokeStyle = isInvis ? '#7dd3fc' : '#fbbf24';
-        c.lineWidth = 1.7;
-        c.stroke();
-
-        // Магическая сфера/руна в левой руке
-        c.save();
-        c.translate(7, -13.5);
-        const runeR = 3.2 + Math.sin(t * 2.2) * 0.7;
-        c.beginPath();
-        c.arc(0, 0, runeR, 0, Math.PI * 2);
-        c.fillStyle = '#c4b5fd';
-        c.shadowColor = '#a855f7';
-        c.shadowBlur = 10;
-        c.fill();
-        c.strokeStyle = '#f5f3ff';
-        c.lineWidth = 1;
-        c.stroke();
-        c.restore();
-
-        // Посох с золотой вилкой и пульсирующим кристаллом
-        c.save();
-        c.translate(3, 13.5);
-        c.strokeStyle = '#78350f';
-        c.lineWidth = 3.2;
-        c.lineCap = 'round';
-        c.beginPath();
-        c.moveTo(-10, 0);
-        c.lineTo(16, 0);
-        c.stroke();
-        // Золотые зубцы держателя
-        c.strokeStyle = '#fbbf24';
-        c.lineWidth = 1.8;
-        c.beginPath();
-        c.moveTo(15, 0);
-        c.quadraticCurveTo(18, -4.5, 22, -3);
-        c.moveTo(15, 0);
-        c.quadraticCurveTo(18, 4.5, 22, 3);
-        c.stroke();
-        // Светящийся кристалл
-        const orbPulse = 4.2 + Math.sin(timeNow * 0.008) * 1.1;
-        const orbGrad = c.createRadialGradient(20, -1, 0.5, 20, 0, orbPulse);
-        orbGrad.addColorStop(0, '#ffffff');
-        orbGrad.addColorStop(0.5, '#7dd3fc');
-        orbGrad.addColorStop(1, '#0284c7');
-        c.beginPath();
-        c.arc(20, 0, orbPulse, 0, Math.PI * 2);
-        c.fillStyle = orbGrad;
-        c.shadowColor = '#38bdf8';
-        c.shadowBlur = 12;
-        c.fill();
-        c.restore();
-
-        // Широкие поля шляпы с градиентом и золотой лентой
-        const brimGrad = c.createRadialGradient(-2, -2, 2, 0, 0, 12.5);
-        brimGrad.addColorStop(0, isInvis ? '#38bdf8' : '#2563eb');
-        brimGrad.addColorStop(0.75, isInvis ? '#0369a1' : '#1e3a8a');
-        brimGrad.addColorStop(1, isInvis ? '#0c4a6e' : '#0f172a');
-        c.beginPath();
-        c.arc(0, 0, 11.8, 0, Math.PI * 2);
-        c.fillStyle = brimGrad;
-        c.fill();
-        c.strokeStyle = '#fbbf24';
-        c.lineWidth = 1.5;
-        c.stroke();
-
-        // Остроконечный верх шляпы с изгибом
-        c.beginPath();
-        c.moveTo(5.5, -5.8);
-        c.quadraticCurveTo(-8, -6 + capeWave * 0.4, -19.5, capeWave * 0.9);
-        c.quadraticCurveTo(-8, 6 + capeWave * 0.4, 5.5, 5.8);
-        c.closePath();
-        const coneGrad = c.createLinearGradient(5, -4, -19, 4);
-        coneGrad.addColorStop(0, isInvis ? '#7dd3fc' : '#3b82f6');
-        coneGrad.addColorStop(0.55, isInvis ? '#0284c7' : '#1d4ed8');
-        coneGrad.addColorStop(1, isInvis ? '#0c4a6e' : '#312e81');
-        c.fillStyle = coneGrad;
-        c.fill();
-        c.strokeStyle = '#93c5fd';
-        c.lineWidth = 1.1;
-        c.stroke();
-
-        // Золотая звезда-эмблема на шляпе
-        c.save();
-        c.translate(4.5, 0);
-        c.fillStyle = '#fde047';
-        c.shadowColor = '#fbbf24';
-        c.shadowBlur = 6;
-        c.beginPath();
-        for (let i = 0; i < 8; i++) {
-            const ang = (i * Math.PI) / 4;
-            const r = i % 2 === 0 ? 3.1 : 1.3;
-            const sx = Math.cos(ang) * r;
-            const sy = Math.sin(ang) * r;
-            if (i === 0) c.moveTo(sx, sy);
-            else c.lineTo(sx, sy);
-        }
-        c.closePath();
-        c.fill();
-        c.restore();
-
+        if (hasShield) drawHeroShield(c, bounce, timeNow, true);
         c.restore();
         return;
     }
@@ -2834,34 +3057,6 @@ function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
         c.lineWidth = 1.2;
         c.stroke();
     });
-
-    // 6. Щит (в левой руке)
-    c.save();
-    c.translate(4, -14);
-    c.beginPath();
-    c.moveTo(-6, -6);
-    c.lineTo(10, -5);
-    c.lineTo(16, 0);
-    c.lineTo(10, 5);
-    c.lineTo(-6, 6);
-    c.closePath();
-    const shieldGrad = c.createLinearGradient(-6, -6, 16, 6);
-    shieldGrad.addColorStop(0, isBlueGhost ? '#0369a1' : (isGold ? '#b45309' : '#1e3a8a'));
-    shieldGrad.addColorStop(1, isBlueGhost ? '#0c4a6e' : (isGold ? '#78350f' : '#1e1b4b'));
-    c.fillStyle = shieldGrad;
-    c.fill();
-    c.strokeStyle = isBlueGhost ? '#38bdf8' : '#fbbf24';
-    c.lineWidth = 1.8;
-    c.stroke();
-    c.strokeStyle = isBlueGhost ? '#bae6fd' : '#fde047';
-    c.lineWidth = 1.6;
-    c.beginPath();
-    c.moveTo(0, -4);
-    c.lineTo(11, 0);
-    c.moveTo(5, -3);
-    c.lineTo(5, 3);
-    c.stroke();
-    c.restore();
 
     // 7. Меч (в правой руке)
     c.save();
@@ -2980,14 +3175,16 @@ function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
     c.stroke();
     c.restore();
 
+    drawHeroShield(c, bounce, timeNow, hasShield, isGold);
     c.restore();
 }
 
 function drawPlayer(px, py, bounce) {
     const b = Math.abs(Math.sin(bounce)) * 3.5;
     const isGhost = playerInvisible;
-    drawHeroSprite(ctx, selectedSkin, px, py, bounce, player.angle, performance.now(), {
+    drawHeroSprite(ctx, getActiveSkin(), px, py, bounce, player.angle, performance.now(), {
         inGame: true,
+        hasShield: shieldActive,
         isInvisible: isGhost,
         isGrace: !isGhost && shieldGrace > 0
     });
@@ -3012,6 +3209,17 @@ function drawGuard(guard, timeNow) {
     const gpx = guard.x * CELL_SIZE;
     const gpy = guard.y * CELL_SIZE;
 
+    const freezeRemaining = guard.frozenUntil - mechanicTime;
+    const frozen = freezeRemaining > 0;
+    if (frozen) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(gpx, gpy, 23, 19, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+        ctx.fill();
+        ctx.restore();
+    }
+
     // --- 1. Луч фонаря (строго вперед на viewDist клеток) ---
     ctx.save();
     ctx.translate(gpx, gpy);
@@ -3021,11 +3229,11 @@ function drawGuard(guard, timeNow) {
     const halfAngle = (guard.viewAngle || 0.44) / 2;
 
     const coneGrad = ctx.createRadialGradient(10, -10, 5, 0, 0, coneLength);
-    const alertAlpha = guard.alertFlash > 0 ? 0.7 : 0.22;
-    const alertColor = guard.alertFlash > 0 ? '255, 40, 40' : '255, 70, 70';
-    coneGrad.addColorStop(0, `rgba(${alertColor}, ${alertAlpha})`);
-    coneGrad.addColorStop(0.8, `rgba(${alertColor}, ${alertAlpha * 0.4})`);
-    coneGrad.addColorStop(1, 'rgba(255, 0, 0, 0)');
+    const beamAlpha = frozen ? 0.39 : guard.alertFlash > 0 ? 0.7 : 0.22;
+    const beamColor = frozen ? '135, 216, 255' : guard.alertFlash > 0 ? '255, 40, 40' : '255, 70, 70';
+    coneGrad.addColorStop(0, `rgba(${beamColor}, ${beamAlpha})`);
+    coneGrad.addColorStop(0.8, `rgba(${beamColor}, ${beamAlpha * 0.4})`);
+    coneGrad.addColorStop(1, `rgba(${beamColor}, 0)`);
     ctx.fillStyle = coneGrad;
 
     ctx.beginPath();
@@ -3034,7 +3242,7 @@ function drawGuard(guard, timeNow) {
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = `rgba(${alertColor}, ${alertAlpha * 0.5})`;
+    ctx.strokeStyle = `rgba(${beamColor}, ${beamAlpha * 0.5})`;
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -3182,6 +3390,27 @@ function drawGuard(guard, timeNow) {
     }
 
     ctx.restore();
+
+    if (frozen) {
+        const remainingFraction = Math.min(1, freezeRemaining / SKIN_ABILITIES.mage.duration);
+        const startAngle = -Math.PI / 2;
+
+        ctx.save();
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(gpx, gpy, 23, 19, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(5, 22, 38, 0.85)';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.ellipse(gpx, gpy, 23, 19, 0, startAngle, startAngle + Math.PI * 2 * remainingFraction);
+        ctx.strokeStyle = '#a5e9ff';
+        ctx.shadowColor = '#38bdf8';
+        ctx.shadowBlur = 5;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.restore();
+    }
 
 }
 
@@ -3594,8 +3823,8 @@ function drawShieldAura(px, py, timeNow) {
     ctx.save();
     ctx.translate(px, py);
     if (shieldActive) {
-        const pulse = 0.5 + Math.sin(timeNow * 3) * 0.12;
-        ctx.strokeStyle = `rgba(251, 191, 36, ${pulse + 0.15})`;
+        const pulse = 0.42 + Math.sin(timeNow * 3) * 0.10;
+        ctx.strokeStyle = `rgba(125, 211, 252, ${pulse})`;
         ctx.fillStyle = `rgba(125, 211, 252, ${pulse * 0.16})`;
         ctx.shadowColor = '#7dd3fc';
         ctx.shadowBlur = 8;
@@ -3605,7 +3834,8 @@ function drawShieldAura(px, py, timeNow) {
         ctx.fill();
         ctx.stroke();
         ctx.rotate(timeNow * 1.2);
-        ctx.setLineDash([6, 8]);
+        ctx.strokeStyle = `rgba(251, 191, 36, ${pulse})`;
+        ctx.setLineDash([5, 11]);
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(0, 0, 25, 0, Math.PI * 2);
@@ -3624,15 +3854,14 @@ function drawShieldAura(px, py, timeNow) {
 // Индикатор щита теперь вынесен в интерактивную кнопку #shieldHudBtn
 function drawShieldHud() {
     updateShieldHudButton();
-    updateGhostAbilityButton();
+    updateSkinAbilityButton();
 }
 
 function render() {
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#080b12';
-    ctx.fillRect(0, 0, W, H);
+    ctx.clearRect(0, 0, W, H);
 
     ctx.save();
     ctx.translate(W / 2 - camera.x, H / 2 - camera.y);
@@ -3641,9 +3870,16 @@ function render() {
     const levelData = window.LEVELS[currentLevelIndex];
     const curMap = levelData.map;
 
+    const viewLeft = camera.x - W / 2;
+    const viewTop = camera.y - H / 2;
+    const firstCol = Math.max(0, Math.floor(viewLeft / CELL_SIZE));
+    const firstRow = Math.max(0, Math.floor(viewTop / CELL_SIZE));
+    const lastCol = Math.min(curMap[0].length, Math.ceil((viewLeft + W) / CELL_SIZE));
+    const lastRow = Math.min(curMap.length, Math.ceil((viewTop + H) / CELL_SIZE));
+
     // 1. Пол
-    for (let y = 0; y < curMap.length; y++) {
-        for (let x = 0; x < curMap[y].length; x++) {
+    for (let y = firstRow; y < lastRow; y++) {
+        for (let x = firstCol; x < lastCol; x++) {
             if (curMap[y][x] === 0 || curMap[y][x] === 2) drawFloor(x, y);
         }
     }
@@ -3684,16 +3920,16 @@ function render() {
         drawShadowOrb(orb, timeNow);
     }
 
-    // 4. Стены и факелы
-    for (let y = 0; y < curMap.length; y++) {
-        for (let x = 0; x < curMap[y].length; x++) {
-            if (curMap[y][x] === 1) {
-                drawWall(x, y, curMap);
-                if (levelData.torches && levelData.torches.some(t => t.x === x && t.y === y)) {
-                    drawTorch(x, y, timeNow);
-                }
-            }
+    // 4. Стены и свет факелов поверх кладки.
+    for (let y = firstRow; y < lastRow; y++) {
+        for (let x = firstCol; x < lastCol; x++) {
+            if (curMap[y][x] === 1) drawWall(x, y, curMap);
         }
+    }
+    for (const { x, y } of levelData.torches || []) {
+        const dx = Math.abs((x + 0.5) * CELL_SIZE - camera.x);
+        const dy = Math.abs((y + 0.5) * CELL_SIZE - camera.y);
+        if (curMap[y]?.[x] === 1 && dx < W / 2 + 110 && dy < H / 2 + 110) drawTorch(x, y, timeNow);
     }
 
     // 5. Охранники и статуи-дозорные (конусы + тела)
@@ -3705,8 +3941,8 @@ function render() {
     }
 
     // 6. Игрок
-    drawPlayer(player.x * CELL_SIZE, player.y * CELL_SIZE, player.bounce);
     drawShieldAura(player.x * CELL_SIZE, player.y * CELL_SIZE, timeNow);
+    drawPlayer(player.x * CELL_SIZE, player.y * CELL_SIZE, player.bounce);
     drawGemCue(timeNow);
     drawPortalRevealFx(timeNow);
     drawPortalTrail(timeNow);
@@ -3810,6 +4046,7 @@ function gameLoop(now) {
 // =======================================================
 // СТАРТ ИГРЫ: УРОВЕНЬ -> ПЕРВЫЙ РЕНДЕР -> ИНИЦИАЛИЗАЦИЯ SDK И LoadingAPI.ready()
 // =======================================================
+resizeCanvas();
 setupLevel(unlockedLevel);
 updateShopDot();
 updateShieldHudButton();
@@ -3821,12 +4058,16 @@ if (window.YandexManager) {
         if (typeof window.YandexManager.loadProgress === 'function') {
             window.YandexManager.loadProgress(progress => {
                 const clamped = Math.min(progress.unlockedLevel, window.LEVELS.length - 1);
-                if (clamped > unlockedLevel) {
+                const resetFromCloud = progress.levelsResetAt > levelsResetAt;
+                if (resetFromCloud) {
+                    levelsResetAt = progress.levelsResetAt;
                     unlockedLevel = clamped;
+                    cleanLevelsSet.clear();
+                    claimedGemLevelsSet.clear();
                 }
-                if (Array.isArray(progress.cleanLevels)) {
-                    progress.cleanLevels.forEach(lvlIdx => cleanLevelsSet.add(lvlIdx));
-                }
+                unlockedLevel = Math.max(unlockedLevel, clamped);
+                progress.cleanLevels.forEach(lvlIdx => cleanLevelsSet.add(lvlIdx));
+                if (resetFromCloud && currentLevelIndex > unlockedLevel) setupLevel(unlockedLevel);
                 if (typeof progress.gemsBalance === 'number' && progress.gemsBalance > gemsBalance) {
                     gemsBalance = progress.gemsBalance;
                 }

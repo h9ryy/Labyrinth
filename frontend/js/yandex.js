@@ -11,13 +11,7 @@ const YandexManager = {
     isAdOpen: false,
     isGameplayActive: false,
     STORAGE_KEY: 'dungeons_gems_progress_v1',
-
-    isDevLocalMode() {
-        if (typeof window === 'undefined' || !window.location) return false;
-        const host = window.location.hostname;
-        const isLocalOrigin = window.location.protocol === 'file:' || host === 'localhost' || host === '127.0.0.1';
-        return isLocalOrigin && !this.ysdk;
-    },
+    cloudProgressQueue: Promise.resolve(),
 
     gameplayStart() {
         if (this.isGameplayActive) return;
@@ -42,9 +36,11 @@ const YandexManager = {
     _defaultProgress() {
         return {
             unlockedLevel: 0,
+            levelsResetAt: 0,
             cleanLevels: [],
             gemsBalance: 0,
             claimedGemLevels: [],
+            claimedGemLevelsResetAt: 0,
             ownedSkins: ['knight'],
             selectedSkin: 'knight',
             shieldCount: 0
@@ -53,6 +49,11 @@ const YandexManager = {
 
     _normalizeProgress(data) {
         const d = data && typeof data === 'object' ? data : {};
+        const levelsResetAt = Number.isSafeInteger(d.levelsResetAt) && d.levelsResetAt > 0 ? d.levelsResetAt : 0;
+        // Старые сохранения после сброса могли содержать награды из предыдущего прохождения.
+        const claimedGemLevels = (d.claimedGemLevelsResetAt ?? 0) === levelsResetAt && Array.isArray(d.claimedGemLevels)
+            ? Array.from(new Set(d.claimedGemLevels.filter(n => typeof n === 'number'))).sort((a, b) => a - b)
+            : [];
         const owned = Array.isArray(d.ownedSkins)
             ? d.ownedSkins.filter(s => typeof s === 'string' && s.length > 0)
             : [];
@@ -63,9 +64,11 @@ const YandexManager = {
             : 'knight';
         return {
             unlockedLevel: (typeof d.unlockedLevel === 'number' && d.unlockedLevel >= 0) ? d.unlockedLevel : 0,
+            levelsResetAt,
             cleanLevels: Array.isArray(d.cleanLevels) ? Array.from(new Set(d.cleanLevels.filter(n => typeof n === 'number'))).sort((a, b) => a - b) : [],
             gemsBalance: (typeof d.gemsBalance === 'number' && d.gemsBalance >= 0) ? Math.floor(d.gemsBalance) : 0,
-            claimedGemLevels: Array.isArray(d.claimedGemLevels) ? Array.from(new Set(d.claimedGemLevels.filter(n => typeof n === 'number'))).sort((a, b) => a - b) : [],
+            claimedGemLevels,
+            claimedGemLevelsResetAt: levelsResetAt,
             ownedSkins: uniqueOwned,
             selectedSkin: selected,
             shieldCount: (typeof d.shieldCount === 'number' && d.shieldCount >= 0) ? Math.min(9, Math.floor(d.shieldCount)) : 0
@@ -86,19 +89,17 @@ const YandexManager = {
         return this.getLocalProgress().unlockedLevel;
     },
 
-    saveProgress(unlockedLevel, cleanLevels = null, extra = null) {
+    saveProgress(unlockedLevel, cleanLevels = null, extra = null, resetLevels = false) {
         const currentLocal = this.getLocalProgress();
-        const bestUnlocked = Math.max(currentLocal.unlockedLevel, unlockedLevel);
-        const mergedClean = Array.from(new Set([
-            ...currentLocal.cleanLevels,
-            ...(Array.isArray(cleanLevels) ? cleanLevels : [])
-        ])).sort((a, b) => a - b);
+        const levelsResetAt = resetLevels
+            ? Math.max(Date.now(), currentLocal.levelsResetAt + 1)
+            : currentLocal.levelsResetAt;
 
         const ext = extra && typeof extra === 'object' ? extra : {};
-        const mergedClaimed = Array.from(new Set([
+        const claimedGemLevels = resetLevels ? [] : [
             ...currentLocal.claimedGemLevels,
             ...(Array.isArray(ext.claimedGemLevels) ? ext.claimedGemLevels : [])
-        ])).sort((a, b) => a - b);
+        ];
         const mergedSkins = Array.from(new Set([
             'knight',
             ...currentLocal.ownedSkins,
@@ -106,10 +107,12 @@ const YandexManager = {
         ]));
 
         const payload = this._normalizeProgress({
-            unlockedLevel: bestUnlocked,
-            cleanLevels: mergedClean,
+            unlockedLevel: resetLevels ? 0 : Math.max(currentLocal.unlockedLevel, unlockedLevel),
+            cleanLevels: resetLevels ? [] : [...currentLocal.cleanLevels, ...(Array.isArray(cleanLevels) ? cleanLevels : [])],
+            levelsResetAt,
             gemsBalance: typeof ext.gemsBalance === 'number' ? ext.gemsBalance : currentLocal.gemsBalance,
-            claimedGemLevels: mergedClaimed,
+            claimedGemLevels,
+            claimedGemLevelsResetAt: levelsResetAt,
             ownedSkins: mergedSkins,
             selectedSkin: typeof ext.selectedSkin === 'string' ? ext.selectedSkin : currentLocal.selectedSkin,
             shieldCount: typeof ext.shieldCount === 'number' ? ext.shieldCount : currentLocal.shieldCount
@@ -121,83 +124,61 @@ const YandexManager = {
             console.warn('Не удалось сохранить прогресс в localStorage:', e);
         }
 
-        if (this.ysdk && typeof this.ysdk.getPlayer === 'function') {
-            try {
-                this.ysdk.getPlayer({ scopes: false }).then(player => {
-                    if (player && typeof player.setData === 'function') {
-                        player.setData(payload).catch(() => {});
-                    }
-                }).catch(() => {});
-            } catch (e) {}
-        }
+        this._saveCloudProgress(payload);
         return payload;
     },
 
-    resetProgress() {
-        try {
-            localStorage.removeItem(this.STORAGE_KEY);
-        } catch (e) {}
+    resetProgress(economy = null) {
+        return this.saveProgress(0, [], economy, true);
+    },
 
-        if (this.ysdk && typeof this.ysdk.getPlayer === 'function') {
-            try {
-                const empty = this._defaultProgress();
-                this.ysdk.getPlayer({ scopes: false }).then(player => {
-                    if (player && typeof player.setData === 'function') {
-                        player.setData(empty).catch(() => {});
-                    }
-                }).catch(() => {});
-            } catch (e) {}
-        }
+    _queueCloudProgress(task) {
+        const sdk = this.ysdk;
+        if (!sdk || typeof sdk.getPlayer !== 'function') return;
+        this.cloudProgressQueue = this.cloudProgressQueue
+            .then(() => sdk.getPlayer({ scopes: false }))
+            .then(player => player && task(player))
+            .catch(() => {});
+    },
+
+    _saveCloudProgress(progress) {
+        this._queueCloudProgress(player => {
+            if (typeof player.setData === 'function') return player.setData(progress);
+        });
     },
 
     loadProgress(callback) {
-        const localData = this.getLocalProgress();
-        if (callback) callback(localData);
+        if (callback) callback(this.getLocalProgress());
 
-        if (this.ysdk && typeof this.ysdk.getPlayer === 'function') {
-            try {
-                this.ysdk.getPlayer({ scopes: false }).then(player => {
-                    if (player && typeof player.getData === 'function') {
-                        player.getData(['unlockedLevel', 'cleanLevels', 'gemsBalance', 'claimedGemLevels', 'ownedSkins', 'selectedSkin', 'shieldCount']).then(data => {
-                            const cloud = this._normalizeProgress(data);
-                            const bestUnlocked = Math.max(localData.unlockedLevel, cloud.unlockedLevel);
-                            const mergedClean = Array.from(new Set([...localData.cleanLevels, ...cloud.cleanLevels])).sort((a, b) => a - b);
-                            const mergedClaimed = Array.from(new Set([...localData.claimedGemLevels, ...cloud.claimedGemLevels])).sort((a, b) => a - b);
-                            const mergedSkins = Array.from(new Set(['knight', ...localData.ownedSkins, ...cloud.ownedSkins]));
-                            const bestGems = Math.max(localData.gemsBalance, cloud.gemsBalance);
-                            const bestShield = Math.max(localData.shieldCount, cloud.shieldCount);
-                            const selected = mergedSkins.includes(localData.selectedSkin)
-                                ? localData.selectedSkin
-                                : (mergedSkins.includes(cloud.selectedSkin) ? cloud.selectedSkin : 'knight');
+        this._queueCloudProgress(async player => {
+            if (typeof player.getData !== 'function') return;
+            const cloud = this._normalizeProgress(await player.getData(Object.keys(this._defaultProgress())));
+            const local = this.getLocalProgress();
+            // После сброса учитываем только уровни из копии с последним сбросом.
+            const levelsResetAt = Math.max(local.levelsResetAt, cloud.levelsResetAt);
+            const localLevels = local.levelsResetAt === levelsResetAt ? local : this._defaultProgress();
+            const cloudLevels = cloud.levelsResetAt === levelsResetAt ? cloud : this._defaultProgress();
 
-                            const changed =
-                                bestUnlocked > localData.unlockedLevel ||
-                                mergedClean.length > localData.cleanLevels.length ||
-                                mergedClaimed.length > localData.claimedGemLevels.length ||
-                                mergedSkins.length > localData.ownedSkins.length ||
-                                bestGems > localData.gemsBalance ||
-                                bestShield > localData.shieldCount;
+            const merged = this._normalizeProgress({
+                unlockedLevel: Math.max(localLevels.unlockedLevel, cloudLevels.unlockedLevel),
+                cleanLevels: [...localLevels.cleanLevels, ...cloudLevels.cleanLevels],
+                levelsResetAt,
+                gemsBalance: Math.max(local.gemsBalance, cloud.gemsBalance),
+                claimedGemLevels: [...localLevels.claimedGemLevels, ...cloudLevels.claimedGemLevels],
+                claimedGemLevelsResetAt: levelsResetAt,
+                ownedSkins: [...local.ownedSkins, ...cloud.ownedSkins],
+                selectedSkin: local.selectedSkin,
+                shieldCount: Math.max(local.shieldCount, cloud.shieldCount)
+            });
 
-                            if (changed) {
-                                const merged = this._normalizeProgress({
-                                    unlockedLevel: bestUnlocked,
-                                    cleanLevels: mergedClean,
-                                    gemsBalance: bestGems,
-                                    claimedGemLevels: mergedClaimed,
-                                    ownedSkins: mergedSkins,
-                                    selectedSkin: selected,
-                                    shieldCount: bestShield
-                                });
-                                try {
-                                    localStorage.setItem(this.STORAGE_KEY, JSON.stringify(merged));
-                                } catch (e) {}
-                                if (callback) callback(merged);
-                            }
-                        }).catch(() => {});
-                    }
-                }).catch(() => {});
-            } catch (e) {}
-        }
+            if (JSON.stringify(merged) !== JSON.stringify(local)) {
+                try {
+                    localStorage.setItem(this.STORAGE_KEY, JSON.stringify(merged));
+                } catch (e) {}
+                if (callback) callback(merged);
+            }
+            if (local.levelsResetAt > cloud.levelsResetAt) this._saveCloudProgress(merged);
+        });
     },
 
     // 1. Инициализация SDK (без преждевременного LoadingAPI.ready())
@@ -294,7 +275,7 @@ const YandexManager = {
     },
 
     // 3. Видеореклама с вознаграждением (Rewarded Video)
-    // Награда выдаётся строго внутри onRewarded. В локальном режиме без SDK награда НЕ выдаётся.
+    // Награда выдаётся только по событию onRewarded от SDK.
     showRewarded(callbacks = {}) {
         if (this.isAdOpen) return;
 
@@ -337,11 +318,6 @@ const YandexManager = {
                 if (callbacks.onError) callbacks.onError(e);
                 finishOnce(false);
             }
-        } else if (this.isDevLocalMode()) {
-            console.log('🧪 [DEV] Локальный тест: rewarded-награда выдана без рекламы');
-            rewarded = true;
-            if (callbacks.onRewarded) callbacks.onRewarded();
-            finishOnce(true);
         } else {
             console.log('ℹ️ Rewarded-реклама недоступна, награда не выдаётся.');
             if (callbacks.onError) callbacks.onError('SDK_UNAVAILABLE');
