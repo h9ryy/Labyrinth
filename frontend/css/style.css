@@ -342,8 +342,174 @@ button.ui-badge:focus-visible {
 }
 
 .caught-card {
-    border-color: #ef4444;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8), 0 0 30px rgba(239, 68, 68, 0.35);
+    max-width: 396px;
+    padding: 24px 26px 22px;
+    border-color: rgba(248, 113, 113, 0.85);
+    background: radial-gradient(circle at 50% 0%, rgba(239, 68, 68, 0.16), transparent 55%), linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+    box-shadow: 0 22px 60px rgba(0, 0, 0, 0.82), 0 0 32px rgba(239, 68, 68, 0.28);
+}
+
+.caught-emblem {
+    width: 58px;
+    height: 58px;
+    margin: 0 auto 12px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fca5a5;
+    background: radial-gradient(circle at 50% 35%, rgba(239, 68, 68, 0.28), rgba(127, 29, 29, 0.42));
+    border: 2px solid rgba(248, 113, 113, 0.65);
+    box-shadow: 0 0 22px rgba(239, 68, 68, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    animation: alertPulse 1.4s ease-in-out infinite alternate;
+}
+
+.caught-emblem svg {
+    width: 30px;
+    height: 30px;
+    filter: drop-shadow(0 0 6px rgba(248, 113, 113, 0.6));
+}
+
+@keyframes alertPulse {
+    0% { transform: scale(1); box-shadow: 0 0 18px rgba(239, 68, 68, 0.3); }
+    100% { transform: scale(1.06); box-shadow: 0 0 28px rgba(239, 68, 68, 0.55); }
+}
+
+.caught-title {
+    color: #f87171;
+    font-size: 25px;
+    margin-bottom: 10px;
+    letter-spacing: 0.01em;
+    text-shadow: 0 2px 14px rgba(239, 68, 68, 0.35);
+}
+
+.caught-subtitle-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 7px 14px;
+    margin-bottom: 18px;
+    border-radius: 12px;
+    background: rgba(127, 29, 29, 0.22);
+    border: 1px solid rgba(248, 113, 113, 0.28);
+    color: #fecaca;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+}
+
+.caught-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #f87171;
+    box-shadow: 0 0 8px rgba(248, 113, 113, 0.9);
+}
+
+.caught-actions {
+    gap: 10px;
+}
+
+.caught-continue-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 11px;
+    padding: 10px 18px;
+    font-size: 15px;
+    white-space: nowrap;
+}
+
+.caught-ad-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(6, 78, 59, 0.38);
+    border: 1px solid rgba(209, 250, 229, 0.35);
+}
+
+.caught-ad-icon .btn-svg {
+    width: 20px;
+    height: 20px;
+}
+
+.caught-continue-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    line-height: 1.1;
+}
+
+.caught-continue-top {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+}
+
+.caught-ad-hint {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: rgba(209, 250, 229, 0.88);
+}
+
+.caught-perk-tag {
+    font-size: 11px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(6, 78, 59, 0.45);
+    border: 1px solid rgba(167, 243, 208, 0.45);
+    color: #d1fae5;
+    line-height: 1.1;
+}
+
+.caught-continue-btn:disabled .caught-perk-tag,
+.caught-continue-btn:disabled .caught-ad-hint {
+    display: none;
+}
+
+.caught-bottom-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.caught-row-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 11px 12px;
+    font-size: 14px;
+    border-radius: 16px;
+    white-space: nowrap;
+}
+
+.caught-shop-btn {
+    border-color: rgba(251, 191, 36, 0.38);
+    color: #fef3c7;
+}
+
+.caught-shop-btn:hover {
+    border-color: #fbbf24;
+    background: rgba(245, 158, 11, 0.16);
+    color: #fff;
+    box-shadow: 0 6px 18px rgba(245, 158, 11, 0.22);
+}
+
+.btn-svg {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
 }
 
 @keyframes popIn {
@@ -441,6 +607,21 @@ button.ui-badge:focus-visible {
     transform: scale(0.97);
 }
 
+.progress-loading {
+    margin: auto;
+    color: #f8fafc;
+    max-height: calc(100% - 20px);
+    overflow-y: auto;
+}
+
+.progress-loading::backdrop {
+    background: #0b101a;
+}
+
+.progress-loading .modal-subtitle {
+    margin: 16px 0 0;
+}
+
 .skin-trial-confirm {
     margin: auto;
     max-width: 400px;
@@ -454,13 +635,29 @@ button.ui-badge:focus-visible {
     background: rgba(5, 9, 17, 0.72);
 }
 
-.skin-trial-confirm .modal-title {
-    font-size: 22px;
+.skin-trial-portrait {
+    width: clamp(84px, 32vh, 132px);
+    height: auto;
+    margin: 0 auto 12px;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 24px;
+    background: radial-gradient(circle at 50% 44%, #244b66, #111d33 75%);
+    box-shadow: inset 0 0 22px rgba(56, 189, 248, 0.12);
 }
 
-.skin-trial-confirm .modal-subtitle {
-    margin-bottom: 18px;
-    line-height: 1.4;
+.skin-trial-confirm .modal-title {
+    font-size: 22px;
+    margin-bottom: 16px;
+}
+
+@media (max-height: 390px) {
+    .skin-trial-confirm {
+        padding: 14px 18px;
+    }
+
+    .skin-trial-confirm .modal-btn {
+        padding: 9px 12px;
+    }
 }
 
 .skin-trial-btn {
@@ -1653,6 +1850,51 @@ button.ui-badge:focus-visible {
     background: linear-gradient(180deg, rgba(6, 182, 212, 0.16) 0%, rgba(15, 23, 42, 0.96) 65%);
     border-color: rgba(34, 211, 238, 0.45);
     box-shadow: 0 6px 20px rgba(6, 182, 212, 0.16), inset 0 1px 0 rgba(165, 243, 252, 0.2);
+}
+
+.shop-reward-card {
+    text-align: center;
+}
+
+.shop-reward-content {
+    flex: 1 0 auto;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 0 8px;
+}
+
+.shop-reward-icon {
+    display: grid;
+    place-items: center;
+    width: 90px;
+    max-width: 100%;
+    aspect-ratio: 1;
+    margin-bottom: 5px;
+    border-radius: 50%;
+    border: 1px solid rgba(103, 232, 249, 0.35);
+    background: radial-gradient(circle, #25647d 0%, #16394e 52%, rgba(8, 51, 68, 0.3) 100%);
+    box-shadow: 0 0 22px rgba(56, 189, 248, 0.24), inset 0 0 16px rgba(103, 232, 249, 0.16);
+    font-size: 48px;
+    line-height: 1;
+}
+
+.shop-reward-amount {
+    color: #7dd3fc;
+    font-size: 30px;
+    line-height: 1;
+}
+
+.shop-reward-unit {
+    color: #c7d9e8;
+    font-size: 12px;
+}
+
+.shop-reward-status:empty {
+    display: none;
 }
 
 .skin-card.owned {

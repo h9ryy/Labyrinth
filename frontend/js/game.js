@@ -48,10 +48,13 @@ const skinTrialTitleEl = document.getElementById('skinTrialTitle');
 const skinTrialNoteEl = document.getElementById('skinTrialNote');
 const skinTrialConfirm = document.getElementById('skinTrialConfirm');
 const skinTrialConfirmTitle = document.getElementById('skinTrialConfirmTitle');
+const skinTrialConfirmPreview = document.getElementById('skinTrialConfirmPreview');
 const controlsHintEl = document.querySelector('.controls-hint');
 const caughtModal = document.getElementById('caught-modal');
 const continueInvisBtn = document.getElementById('continueInvisBtn');
+const continueInvisLabelEl = document.getElementById('continueInvisLabel');
 const restartFromCaughtBtn = document.getElementById('restartFromCaughtBtn');
+const caughtShopBtn = document.getElementById('caughtShopBtn');
 const shopBtn = document.getElementById('shopBtn');
 const shopDot = document.getElementById('shopDot');
 const skinsBtn = document.getElementById('skinsBtn');
@@ -116,13 +119,16 @@ const cleanLevelsSet = new Set(initialProgress.cleanLevels);
 
 // Экономика: копилка кристаллов, скины и щит-расходник
 const SHIELD_PRICE = 10;
+const SHOP_GEM_AD_REWARD = 100;
+let shopGemAdStatus = '';
+let ghostAdStatus = '';
 const MAX_SHIELD_STOCK = 9;
 const SKINS = [
     { id: 'knight', name: 'Рыцарь', price: 0, condText: 'Стартовый герой' },
     { id: 'rogue', name: 'Разбойник', price: 25, condText: 'За кристаллы' },
     { id: 'golden', name: 'Золотой Рыцарь', price: 120, condText: 'За кристаллы' },
     { id: 'mage', name: 'Маг', price: 160, condText: 'За кристаллы' },
-    { id: 'ghost', name: 'Призрак', price: 200, condText: 'За кристаллы' }
+    { id: 'ghost', name: 'Призрак', unlockWithAd: true, condText: 'Открывается за рекламу' }
 ];
 // Ключ — индекс уровня, на котором действует пробный облик.
 const SKIN_TRIALS = {
@@ -158,7 +164,7 @@ ownedSkinsSet.add('knight');
 let selectedSkin = (typeof initialProgress.selectedSkin === 'string' && ownedSkinsSet.has(initialProgress.selectedSkin))
     ? initialProgress.selectedSkin
     : 'knight';
-let activeSkinTrial = null;
+let skinTrialLevel = null;
 let shieldCount = typeof initialProgress.shieldCount === 'number' ? initialProgress.shieldCount : 0;
 let shopAnimRaf = null;
 let wasPausedBeforeHub = false;
@@ -170,6 +176,8 @@ let wasCaughtThisLevel = false;
 let levelHintTimer = null;
 let wasPausedBeforeLevels = false;
 let isGamePaused = false;
+let gameStarted = false;
+let isFocusLost = false; // пауза из-за потери фокуса
 let isAdvActive = false;
 let levelSeconds = 0;
 let timerTimer = null;
@@ -285,11 +293,18 @@ let invisibilityMax = 5.0; // полная длительность текуще
 
 // --- СОСТОЯНИЕ ПОИМКИ ---
 let caughtModalShown = false;
+const FULLSCREEN_AD_LEVELS = new Set([11, 25, 40, 55, 70, 85, 100]);
+let showFullscreenOnVictory = false;
 let rewardUsedThisLevel = false;
 
 // =======================================================
 // ЧИСТЫЙ МЕНЕДЖЕР УРОВНЕЙ
 // =======================================================
+
+function getCompletedCount() {
+    const total = window.LEVELS.length;
+    return claimedGemLevelsSet.has(total - 1) ? total : unlockedLevel;
+}
 
 function buildChapterStepsHtml(chapterIdx, activeLevelIdx, markActiveDone = false) {
     const startIdx = chapterIdx * 5;
@@ -297,7 +312,7 @@ function buildChapterStepsHtml(chapterIdx, activeLevelIdx, markActiveDone = fals
     let stepsHtml = '<div class="chapter-steps">';
     for (let i = startIdx; i < endIdx; i++) {
         let cls = 'chapter-step';
-        if (i < unlockedLevel || (markActiveDone && i === activeLevelIdx)) {
+        if (i < getCompletedCount() || (markActiveDone && i === activeLevelIdx)) {
             cls += ' done';
         }
         stepsHtml += `<span class="${cls}"></span>`;
@@ -314,7 +329,7 @@ function updateHudChapterBar() {
     const endIdx = Math.min(startIdx + 5, window.LEVELS.length);
     let doneCount = 0;
     for (let i = startIdx; i < endIdx; i++) {
-        if (i < unlockedLevel) doneCount++;
+        if (i < getCompletedCount()) doneCount++;
     }
     const curChapter = chapters[chapterIdx] || { name: `Глава ${chapterIdx + 1}` };
     const stepsHtml = buildChapterStepsHtml(chapterIdx, currentLevelIndex, false);
@@ -324,7 +339,6 @@ function updateHudChapterBar() {
 function setupLevel(index) {
     if (skinTrialConfirm.open) skinTrialConfirm.close();
     currentLevelIndex = index;
-    if (SKIN_TRIALS[index]?.skinId !== activeSkinTrial) activeSkinTrial = null;
     const levelData = window.LEVELS[currentLevelIndex];
 
     // Название уровня и центральная шкала главы
@@ -513,14 +527,14 @@ function setupLevel(index) {
     isGamePaused = false;
     isAdvActive = false;
     particles = [];
-    if (window.YandexManager) window.YandexManager.gameplayStart();
+    if (!isFocusLost && window.YandexManager) window.YandexManager.gameplayStart();
 
     // Запуск таймера
     clearInterval(timerTimer);
     levelSeconds = 0;
     updateTimerDisplay();
     timerTimer = setInterval(() => {
-        if (!isGamePaused) {
+        if (!isGamePaused && !isFocusLost) {
             levelSeconds++;
             updateTimerDisplay();
         }
@@ -537,7 +551,7 @@ function updateTimerDisplay() {
 function onLevelComplete() {
     if (isGamePaused) return;
     isGamePaused = true;
-    activeSkinTrial = null;
+    if (skinTrialLevel === currentLevelIndex) skinTrialLevel = null;
     portal.active = false;
     if (window.YandexManager) window.YandexManager.gameplayStop();
 
@@ -553,6 +567,7 @@ function onLevelComplete() {
 
     // Копилка кристаллов: начисляем ТОЛЬКО за новые пройденные уровни
     const firstCompletion = !claimedGemLevelsSet.has(currentLevelIndex);
+    showFullscreenOnVictory = firstCompletion && FULLSCREEN_AD_LEVELS.has(currentLevelIndex + 1);
     let gemsEarned = 0;
     if (firstCompletion) {
         claimedGemLevelsSet.add(currentLevelIndex);
@@ -614,19 +629,18 @@ function onLevelComplete() {
     if (!skinTrialBtn.hidden) {
         skinTrialTitleEl.textContent = `${trial.label} →`;
         skinTrialNoteEl.textContent = `Бесплатная проба на ${trialLevel + 1}-м уровне`;
-        drawSkinTrialPreview(trial.skinId);
+        drawSkinTrialPreview(skinTrialPreview, trial.skinId, 48, 0.86);
     }
     victoryModal.style.display = 'flex';
 }
 
-function drawSkinTrialPreview(skinId) {
-    const size = 48;
+function drawSkinTrialPreview(canvas, skinId, size, scale) {
     const dpr = window.devicePixelRatio || 1;
-    skinTrialPreview.width = skinTrialPreview.height = size * dpr;
-    const preview = skinTrialPreview.getContext('2d');
+    canvas.width = canvas.height = size * dpr;
+    const preview = canvas.getContext('2d');
     if (!preview) return;
     preview.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawHeroSprite(preview, skinId, size / 2, size / 2, 0, -0.26, performance.now(), { scale: 0.86 });
+    drawHeroSprite(preview, skinId, size / 2, size / 2, 0, -0.26, performance.now(), { scale });
 }
 
 function getOfferedSkinTrial() {
@@ -638,7 +652,7 @@ function getOfferedSkinTrial() {
 function advanceFromVictory(e, trySkin = false) {
     e.stopPropagation();
     e.preventDefault();
-    if (isAdvActive || victoryModal.style.display !== 'flex') return;
+    if (isAdvActive || window.YandexManager?.isAdOpen || victoryModal.style.display !== 'flex') return;
     isAdvActive = true;
     if (skinTrialConfirm.open) skinTrialConfirm.close();
     victoryModal.style.display = 'none';
@@ -646,14 +660,19 @@ function advanceFromVictory(e, trySkin = false) {
     // Фиксируем следующий уровень СРАЗУ, до асинхронного вызова рекламы
     const targetLevel = (currentLevelIndex + 1) % window.LEVELS.length;
 
-    const trialSkin = trySkin ? getOfferedSkinTrial()?.skinId || null : null;
+    if (trySkin && getOfferedSkinTrial()) {
+        skinTrialLevel = targetLevel;
+        persistProgress();
+    }
     const startNextLevel = () => {
         isAdvActive = false;
-        activeSkinTrial = trialSkin;
         setupLevel(targetLevel);
     };
-    if (window.YandexManager) window.YandexManager.showFullscreen({ onClose: startNextLevel });
-    else startNextLevel();
+    if (showFullscreenOnVictory && window.YandexManager) {
+        window.YandexManager.showFullscreen({ onClose: startNextLevel });
+    } else {
+        startNextLevel();
+    }
 }
 
 nextLevelBtn.onclick = e => {
@@ -663,15 +682,20 @@ nextLevelBtn.onclick = e => {
         return;
     }
     if (isAdvActive || skinTrialConfirm.open || victoryModal.style.display !== 'flex') return;
-    skinTrialConfirmTitle.textContent = trial.label + '?';
+    skinTrialConfirmTitle.textContent = SKINS.find(skin => skin.id === trial.skinId)?.name || trial.label;
+    drawSkinTrialPreview(skinTrialConfirmPreview, trial.skinId, 132, 1.8);
     skinTrialConfirm.showModal();
 };
 skinTrialBtn.onclick = e => advanceFromVictory(e, true);
 document.getElementById('confirmTrySkinBtn').onclick = e => advanceFromVictory(e, true);
 document.getElementById('confirmSkipSkinBtn').onclick = e => advanceFromVictory(e);
 
+function getActiveTrialSkin() {
+    return skinTrialLevel === currentLevelIndex ? SKIN_TRIALS[skinTrialLevel]?.skinId || null : null;
+}
+
 function getActiveSkin() {
-    return activeSkinTrial || selectedSkin;
+    return getActiveTrialSkin() || selectedSkin;
 }
 
 // =======================================================
@@ -683,6 +707,7 @@ function getEconomyProgress() {
         claimedGemLevels: Array.from(claimedGemLevelsSet),
         ownedSkins: Array.from(ownedSkinsSet),
         selectedSkin,
+        skinTrialLevel,
         shieldCount
     };
 }
@@ -706,7 +731,7 @@ function updateHubCardData() {
     if (hubGemsBalanceEl) hubGemsBalanceEl.textContent = `💎 ${gemsBalance}`;
     if (hubSkinsSubEl) {
         const curSkin = SKINS.find(s => s.id === getActiveSkin()) || SKINS[0];
-        hubSkinsSubEl.textContent = activeSkinTrial
+        hubSkinsSubEl.textContent = getActiveTrialSkin()
             ? `На пробе: ${curSkin.name}`
             : `Герой: ${curSkin.name} • ${ownedSkinsSet.size} / ${SKINS.length}`;
     }
@@ -714,7 +739,7 @@ function updateHubCardData() {
         hubShopSubEl.textContent = `Щитов: ${shieldCount}/${MAX_SHIELD_STOCK} • Герои и защита`;
     }
     const total = window.LEVELS.length;
-    const completedCount = Math.min(unlockedLevel, total);
+    const completedCount = getCompletedCount();
     if (hubLevelsSubEl) hubLevelsSubEl.textContent = `Пройдено: ${completedCount} / ${total}`;
     if (hubLevelsFillEl) hubLevelsFillEl.style.width = `${Math.round((completedCount / Math.max(1, total)) * 100)}%`;
 }
@@ -967,9 +992,9 @@ function renderSkinsIntoGrid(gridEl) {
 
     SKINS.forEach(skin => {
         const owned = ownedSkinsSet.has(skin.id);
-        const selected = !activeSkinTrial && selectedSkin === skin.id;
+        const selected = !getActiveTrialSkin() && selectedSkin === skin.id;
         const ability = SKIN_ABILITIES[skin.id];
-        const canBuy = !owned && gemsBalance >= skin.price;
+        const canBuy = !owned && !skin.unlockWithAd && gemsBalance >= skin.price;
 
         const card = document.createElement('div');
         card.className = 'skin-card'
@@ -987,7 +1012,8 @@ function renderSkinsIntoGrid(gridEl) {
 
         const condEl = document.createElement('div');
         condEl.className = 'skin-cond';
-        condEl.textContent = owned ? 'Открыт' : skin.condText;
+        condEl.textContent = owned ? 'Открыт' : (skin.unlockWithAd && ghostAdStatus) || skin.condText;
+        if (skin.unlockWithAd) condEl.setAttribute('role', 'status');
 
         let perkEl = null;
         if (ability) {
@@ -1007,22 +1033,28 @@ function renderSkinsIntoGrid(gridEl) {
         } else if (owned) {
             btn.classList.add('equip-btn');
             btn.textContent = 'Выбрать';
+            btn.disabled = isAdvActive;
             btn.onclick = () => {
-                activeSkinTrial = null;
+                if (isAdvActive) return;
+                if (skinTrialLevel === currentLevelIndex) skinTrialLevel = null;
                 selectedSkin = skin.id;
                 if (window.sounds) window.sounds.playBuySound();
                 persistProgress();
                 renderShop();
                 renderWardrobe();
             };
+        } else if (skin.unlockWithAd) {
+            btn.textContent = 'Смотреть рекламу';
+            btn.disabled = isAdvActive;
+            btn.onclick = () => watchShopRewardAd(skin);
         } else {
             btn.textContent = `Купить • ${skin.price} 💎`;
-            btn.disabled = !canBuy;
+            btn.disabled = isAdvActive || !canBuy;
             btn.onclick = () => {
-                if (gemsBalance < skin.price || ownedSkinsSet.has(skin.id)) return;
+                if (isAdvActive || gemsBalance < skin.price || ownedSkinsSet.has(skin.id)) return;
                 gemsBalance -= skin.price;
                 ownedSkinsSet.add(skin.id);
-                activeSkinTrial = null;
+                if (skinTrialLevel === currentLevelIndex) skinTrialLevel = null;
                 selectedSkin = skin.id;
                 if (window.sounds) window.sounds.playBuySound();
                 persistProgress();
@@ -1052,12 +1084,65 @@ function renderShop() {
     if (buyShieldShopBtn) {
         const isFull = shieldCount >= MAX_SHIELD_STOCK;
         const canAfford = gemsBalance >= SHIELD_PRICE;
-        buyShieldShopBtn.disabled = isFull || !canAfford;
+        buyShieldShopBtn.disabled = isAdvActive || isFull || !canAfford;
         buyShieldShopBtn.textContent = isFull
             ? 'Максимум'
             : `Купить • ${SHIELD_PRICE} 💎`;
     }
     renderSkinsIntoGrid(skinsGridEl);
+    const card = document.getElementById('shopRewardTemplate').content.cloneNode(true);
+    card.querySelector('.shop-reward-amount').textContent = `+${SHOP_GEM_AD_REWARD}`;
+    card.querySelector('.shop-reward-status').textContent = shopGemAdStatus;
+    const button = card.querySelector('button');
+    button.disabled = isAdvActive;
+    button.onclick = () => watchShopRewardAd();
+    skinsGridEl.appendChild(card);
+}
+
+function watchShopRewardAd(skin = null) {
+    const manager = window.YandexManager;
+    const shopOpen = shopModal?.style.display === 'flex';
+    const wardrobeOpen = skinsModal?.style.display === 'flex';
+    if (isAdvActive || manager?.isAdOpen || (!shopOpen && !(skin && wardrobeOpen))) return;
+    if (skin && (!skin.unlockWithAd || ownedSkinsSet.has(skin.id))) return;
+
+    const updateRewardStatus = message => {
+        if (skin) ghostAdStatus = message;
+        else shopGemAdStatus = message;
+        renderShop();
+        if (skin) renderWardrobe();
+    };
+    if (!manager) {
+        updateRewardStatus('Реклама пока недоступна');
+        return;
+    }
+
+    isAdvActive = true;
+    updateRewardStatus('Загружаем рекламу…');
+    let adFailed = false;
+    manager.showRewarded({
+        onRewarded: () => {
+            if (skin) {
+                ownedSkinsSet.add(skin.id);
+                if (skinTrialLevel === currentLevelIndex) skinTrialLevel = null;
+                selectedSkin = skin.id;
+            } else {
+                gemsBalance += SHOP_GEM_AD_REWARD;
+                if (modalWalletBalanceEl) modalWalletBalanceEl.textContent = `💎 ${gemsBalance}`;
+            }
+            persistProgress();
+            updateShopDot();
+        },
+        onError: () => { adFailed = true; },
+        onClose: (_wasShown, rewarded) => {
+            isAdvActive = false;
+            if (rewarded) {
+                updateRewardStatus(skin ? '' : `Начислено ${SHOP_GEM_AD_REWARD} 💎`);
+            } else {
+                updateRewardStatus(adFailed ? 'Реклама пока недоступна' : 'Просмотр не засчитан');
+            }
+        }
+    });
 }
 
 function openSkinsModal() {
@@ -1072,7 +1157,7 @@ function openSkinsModal() {
 }
 
 function closeSkinsModal() {
-    if (!skinsModal || skinsModal.style.display !== 'flex') return;
+    if (!skinsModal || isAdvActive || skinsModal.style.display !== 'flex') return;
     skinsModal.style.display = 'none';
     if (finishHubSubmenu(skinsModal)) return;
 
@@ -1104,7 +1189,7 @@ function openShopModal() {
 }
 
 function closeShopModal() {
-    if (!shopModal || shopModal.style.display !== 'flex') return;
+    if (!shopModal || isAdvActive || shopModal.style.display !== 'flex') return;
     shopModal.style.display = 'none';
     if (finishHubSubmenu(shopModal)) {
         updateShieldHudButton();
@@ -1203,6 +1288,12 @@ if (skinsModal) {
 }
 if (shopBtn) shopBtn.onclick = openShopModal;
 if (victoryShopBtn) victoryShopBtn.onclick = openShopModal;
+if (caughtShopBtn) {
+    caughtShopBtn.onclick = () => {
+        if (isAdvActive || window.YandexManager?.isAdOpen) return;
+        openShopModal();
+    };
+}
 if (closeShopBtn) closeShopBtn.onclick = closeShopModal;
 if (shopModal) {
     shopModal.addEventListener('click', (e) => {
@@ -1211,7 +1302,7 @@ if (shopModal) {
 }
 if (buyShieldShopBtn) {
     buyShieldShopBtn.onclick = () => {
-        if (shieldCount >= MAX_SHIELD_STOCK || gemsBalance < SHIELD_PRICE) return;
+        if (isAdvActive || shieldCount >= MAX_SHIELD_STOCK || gemsBalance < SHIELD_PRICE) return;
         gemsBalance -= SHIELD_PRICE;
         shieldCount++;
         if (window.sounds) window.sounds.playBuySound();
@@ -1248,6 +1339,7 @@ if (confirmBuyShieldBtn) {
 
 // Рестарт текущего уровня
 restartBtn.onclick = function() {
+    if (isAdvActive || window.YandexManager?.isAdOpen) return;
     setupLevel(currentLevelIndex);
 };
 
@@ -1328,6 +1420,7 @@ if (resetProgressBtn) {
         unlockedLevel = 0;
         cleanLevelsSet.clear();
         claimedGemLevelsSet.clear();
+        skinTrialLevel = null;
         if (window.YandexManager) {
             levelsResetAt = window.YandexManager.resetProgress(getEconomyProgress()).levelsResetAt;
         }
@@ -1344,9 +1437,7 @@ function renderLevelsGrid() {
     if (!levelsGrid) return;
     levelsGrid.innerHTML = '';
 
-    const completedCount = unlockedLevel >= window.LEVELS.length - 1 && currentLevelIndex === window.LEVELS.length - 1 && victoryModal.style.display === 'flex'
-        ? window.LEVELS.length
-        : unlockedLevel;
+    const completedCount = getCompletedCount();
 
     if (levelsProgressText) {
         levelsProgressText.textContent = `${completedCount} / ${window.LEVELS.length} • 👑 ${cleanLevelsSet.size}`;
@@ -1483,11 +1574,11 @@ function onPlayerCaught() {
 
     if (rewardUsedThisLevel) {
         continueInvisBtn.disabled = true;
-        continueInvisBtn.textContent = '▶ Невидимость (уже использована)';
+        if (continueInvisLabelEl) continueInvisLabelEl.textContent = 'Невидимость использована';
         continueInvisBtn.style.opacity = '0.5';
     } else {
         continueInvisBtn.disabled = false;
-        continueInvisBtn.textContent = '▶ 🎬 Продолжить (Невидимость 5 сек)';
+        if (continueInvisLabelEl) continueInvisLabelEl.textContent = 'Продолжить';
         continueInvisBtn.style.opacity = '1';
     }
 
@@ -1500,23 +1591,23 @@ function grantInvisibilityReward() {
     playerInvisible = true;
     invisibilityTimer = 5.0;
     invisibilityMax = 5.0;
-    caughtModalShown = false;
-    if (caughtModal) caughtModal.style.display = 'none';
 }
 
 // Кнопка «Продолжить с невидимостью» (добровольный просмотр rewarded-рекламы)
 if (continueInvisBtn) {
     continueInvisBtn.onclick = function() {
-        if (rewardUsedThisLevel || isAdvActive) return;
+        if (!caughtModalShown || rewardUsedThisLevel || isAdvActive || window.YandexManager?.isAdOpen) return;
 
         if (!window.YandexManager) {
-            continueInvisBtn.textContent = '▶ Реклама недоступна';
+            if (continueInvisLabelEl) continueInvisLabelEl.textContent = 'Реклама недоступна';
             continueInvisBtn.disabled = true;
             return;
         }
 
         isAdvActive = true;
         continueInvisBtn.disabled = true;
+        if (restartFromCaughtBtn) restartFromCaughtBtn.disabled = true;
+        if (caughtShopBtn) caughtShopBtn.disabled = true;
         let adError = null;
 
         window.YandexManager.showRewarded({
@@ -1529,16 +1620,20 @@ if (continueInvisBtn) {
             },
             onClose: (_wasShown, rewarded) => {
                 isAdvActive = false;
+                if (restartFromCaughtBtn) restartFromCaughtBtn.disabled = false;
+                if (caughtShopBtn) caughtShopBtn.disabled = false;
                 if (rewarded) {
+                    caughtModalShown = false;
+                    if (caughtModal) caughtModal.style.display = 'none';
                     isGamePaused = false;
-                    if (window.YandexManager) window.YandexManager.gameplayStart();
+                    if (!isFocusLost) window.YandexManager.gameplayStart();
                     if (window.sounds) window.sounds.playInvisSound();
                 } else {
                     // Награда не получена — остаёмся в модальном окне паузы, игру не запускаем
                     isGamePaused = true;
-                    continueInvisBtn.disabled = rewardUsedThisLevel;
-                    if (adError === 'SDK_UNAVAILABLE') {
-                        continueInvisBtn.textContent = '▶ Реклама недоступна';
+                    continueInvisBtn.disabled = rewardUsedThisLevel || adError === 'SDK_UNAVAILABLE';
+                    if (adError === 'SDK_UNAVAILABLE' && continueInvisLabelEl) {
+                        continueInvisLabelEl.textContent = 'Реклама недоступна';
                     }
                 }
             }
@@ -1549,6 +1644,7 @@ if (continueInvisBtn) {
 // Кнопка «Начать уровень заново»
 if (restartFromCaughtBtn) {
     restartFromCaughtBtn.onclick = function() {
+        if (isAdvActive || window.YandexManager?.isAdOpen) return;
         if (caughtModal) caughtModal.style.display = 'none';
         caughtModalShown = false;
         setupLevel(currentLevelIndex);
@@ -1579,6 +1675,7 @@ function spawnSparkles(worldX, worldY, color, count = 18) {
 // =======================================================
 const keys = {};
 window.addEventListener('keydown', e => {
+    if (!gameStarted) return;
     keys[e.code] = true;
     keys[e.key.toLowerCase()] = true;
     if (window.sounds) window.sounds.init();
@@ -1684,18 +1781,25 @@ function onAppBlur() {
     for (const k in keys) keys[k] = false;
     touchStart = null;
     touchCurrent = null;
+    isFocusLost = true;
     if (window.sounds) window.sounds.setFocusMuted(true);
     if (window.YandexManager) window.YandexManager.gameplayStop();
 }
 
 function onAppFocus() {
-    if (document.hidden || isAdvActive || (window.YandexManager && window.YandexManager.isAdOpen)) return;
+    if (document.hidden) return;
+    isFocusLost = false;
+    if (isAdvActive || (window.YandexManager && window.YandexManager.isAdOpen)) return;
     if (window.sounds) window.sounds.setFocusMuted(false);
-    if (!isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
+    if (gameStarted && !isGamePaused && window.YandexManager) window.YandexManager.gameplayStart();
 }
 
 window.addEventListener('blur', onAppBlur);
 window.addEventListener('focus', onAppFocus);
+// Событие focus приходит не всегда (iframe, реклама), поэтому снимаем паузу и по нажатию
+for (const type of ['pointerdown', 'keydown']) {
+    window.addEventListener(type, () => { if (isFocusLost) onAppFocus(); }, true);
+}
 document.addEventListener('visibilitychange', () => {
     if (document.hidden) onAppBlur();
     else onAppFocus();
@@ -1739,7 +1843,7 @@ function moveGuard(guard, dt) {
 }
 
 function update(dt) {
-    if (isGamePaused) return;
+    if (isGamePaused || isFocusLost) return;
 
     let dx = 0;
     let dy = 0;
@@ -2717,10 +2821,12 @@ function drawDoor(door, timeNow) {
 const HERO_SHIELD_EDGE = new Path2D('M-10 -9 Q-6 -10 0 -10 Q9 -9 15 0 Q9 9 0 10 Q-6 10 -10 9 Q-8 0 -10 -9Z');
 const HERO_SHIELD_FACE = new Path2D('M-7 -7 Q-3 -8 1 -7.5 Q7 -7 11.5 0 Q7 7 1 7.5 Q-3 8 -7 7 Q-5.5 0 -7 -7Z');
 
-function drawHeroShield(c, bounce, timeNow, active, gilded = false) {
+function drawHeroShield(c, bounce, timeNow, active, gilded = false, mount = {}) {
+    const { x = 5, y = -18, angle = 0, scale = 1 } = mount;
     c.save();
-    c.translate(5, -18);
-    c.rotate(-0.16 + Math.sin(bounce) * 0.055);
+    c.translate(x, y);
+    c.rotate(angle - 0.16 + Math.sin(bounce) * 0.055);
+    if (scale !== 1) c.scale(scale, scale);
 
     // Окантовка с тёмным внешним контуром.
     const rim = c.createLinearGradient(-6, -10, 9, 10);
@@ -2811,12 +2917,10 @@ function drawHeroSprite(c, skinId, px, py, bounce, angle, timeNow, opts = {}) {
         c.save();
         if (Math.cos(angle) < 0) c.scale(-1, 1);
         c.drawImage(mageSprite, -17.5, -31, 35, 46);
-        c.restore();
-
         if (hasShield) {
-            c.rotate(angle);
-            drawHeroShield(c, bounce, timeNow, true);
+            drawHeroShield(c, bounce, timeNow, true, false, { x: 16, y: 4, angle: Math.PI / 2, scale: 0.8 });
         }
+        c.restore();
         c.restore();
         return;
     }
@@ -4044,49 +4148,63 @@ function gameLoop(now) {
 }
 
 // =======================================================
-// СТАРТ ИГРЫ: УРОВЕНЬ -> ПЕРВЫЙ РЕНДЕР -> ИНИЦИАЛИЗАЦИЯ SDK И LoadingAPI.ready()
+// СТАРТ ИГРЫ
 // =======================================================
-resizeCanvas();
-setupLevel(unlockedLevel);
-updateShopDot();
-updateShieldHudButton();
-render();
-requestAnimationFrame(gameLoop);
+const progressDialog = document.getElementById('progress-loading');
+const progressMessage = document.getElementById('progress-loading-message');
+const progressActions = document.getElementById('progress-loading-actions');
 
-if (window.YandexManager) {
-    window.YandexManager.init(() => {
-        if (typeof window.YandexManager.loadProgress === 'function') {
-            window.YandexManager.loadProgress(progress => {
-                const clamped = Math.min(progress.unlockedLevel, window.LEVELS.length - 1);
-                const resetFromCloud = progress.levelsResetAt > levelsResetAt;
-                if (resetFromCloud) {
-                    levelsResetAt = progress.levelsResetAt;
-                    unlockedLevel = clamped;
-                    cleanLevelsSet.clear();
-                    claimedGemLevelsSet.clear();
-                }
-                unlockedLevel = Math.max(unlockedLevel, clamped);
-                progress.cleanLevels.forEach(lvlIdx => cleanLevelsSet.add(lvlIdx));
-                if (resetFromCloud && currentLevelIndex > unlockedLevel) setupLevel(unlockedLevel);
-                if (typeof progress.gemsBalance === 'number' && progress.gemsBalance > gemsBalance) {
-                    gemsBalance = progress.gemsBalance;
-                }
-                if (Array.isArray(progress.claimedGemLevels)) {
-                    progress.claimedGemLevels.forEach(lvlIdx => claimedGemLevelsSet.add(lvlIdx));
-                }
-                if (Array.isArray(progress.ownedSkins)) {
-                    progress.ownedSkins.forEach(skinId => ownedSkinsSet.add(skinId));
-                }
-                if (typeof progress.selectedSkin === 'string' && ownedSkinsSet.has(progress.selectedSkin)) {
-                    selectedSkin = progress.selectedSkin;
-                }
-                if (typeof progress.shieldCount === 'number' && progress.shieldCount > shieldCount) {
-                    shieldCount = progress.shieldCount;
-                }
-                updateShopDot();
-                updateShieldHudButton();
-            });
-        }
-    });
-    window.YandexManager.notifyGameReady();
+function startGame(progress) {
+    levelsResetAt = progress.levelsResetAt || 0;
+    unlockedLevel = Math.min(progress.unlockedLevel, window.LEVELS.length - 1);
+    cleanLevelsSet.clear();
+    progress.cleanLevels.forEach(level => cleanLevelsSet.add(level));
+    claimedGemLevelsSet.clear();
+    progress.claimedGemLevels.forEach(level => claimedGemLevelsSet.add(level));
+    ownedSkinsSet.clear();
+    progress.ownedSkins.forEach(hero => ownedSkinsSet.add(hero));
+    selectedSkin = progress.selectedSkin;
+    const savedTrial = SKIN_TRIALS[progress.skinTrialLevel];
+    skinTrialLevel = savedTrial && !ownedSkinsSet.has(savedTrial.skinId) ? progress.skinTrialLevel : null;
+    gemsBalance = progress.gemsBalance;
+    shieldCount = progress.shieldCount;
+
+    gameStarted = true;
+    resizeCanvas();
+    setupLevel(unlockedLevel);
+    updateShopDot();
+    updateShieldHudButton();
+    render();
+    progressDialog.close();
+    lastFrameTime = performance.now();
+    requestAnimationFrame(gameLoop);
+    window.YandexManager?.notifyGameReady();
 }
+
+async function loadGame() {
+    const manager = window.YandexManager;
+    progressMessage.textContent = 'Загружаем сохранение…';
+    progressActions.hidden = true;
+    let progress;
+    try {
+        await manager?.init();
+        progress = manager ? await manager.loadProgress() : initialProgress;
+    } catch (error) {
+        console.warn('Не удалось загрузить сохранение:', error);
+        progressMessage.textContent = 'Облачное сохранение недоступно';
+        progressActions.hidden = false;
+        manager?.notifyGameReady();
+        return;
+    }
+    startGame(progress);
+}
+
+progressDialog.addEventListener('cancel', event => event.preventDefault());
+document.getElementById('progress-retry').onclick = loadGame;
+document.getElementById('progress-local').onclick = () => {
+    const manager = window.YandexManager;
+    manager.localOnly = true;
+    startGame(manager.getLocalProgress());
+};
+progressDialog.showModal();
+loadGame();

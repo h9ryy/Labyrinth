@@ -12,6 +12,8 @@ const YandexManager = {
     isGameplayActive: false,
     STORAGE_KEY: 'dungeons_gems_progress_v1',
     cloudProgressQueue: Promise.resolve(),
+    cloudSynced: false,
+    localOnly: false,
 
     gameplayStart() {
         if (this.isGameplayActive) return;
@@ -36,6 +38,7 @@ const YandexManager = {
     _defaultProgress() {
         return {
             unlockedLevel: 0,
+            updatedAt: 0,
             levelsResetAt: 0,
             cleanLevels: [],
             gemsBalance: 0,
@@ -43,6 +46,7 @@ const YandexManager = {
             claimedGemLevelsResetAt: 0,
             ownedSkins: ['knight'],
             selectedSkin: 'knight',
+            skinTrialLevel: null,
             shieldCount: 0
         };
     },
@@ -65,19 +69,26 @@ const YandexManager = {
         return {
             unlockedLevel: (typeof d.unlockedLevel === 'number' && d.unlockedLevel >= 0) ? d.unlockedLevel : 0,
             levelsResetAt,
+            updatedAt: Number.isSafeInteger(d.updatedAt) && d.updatedAt > 0 ? d.updatedAt : 0,
             cleanLevels: Array.isArray(d.cleanLevels) ? Array.from(new Set(d.cleanLevels.filter(n => typeof n === 'number'))).sort((a, b) => a - b) : [],
             gemsBalance: (typeof d.gemsBalance === 'number' && d.gemsBalance >= 0) ? Math.floor(d.gemsBalance) : 0,
             claimedGemLevels,
             claimedGemLevelsResetAt: levelsResetAt,
             ownedSkins: uniqueOwned,
             selectedSkin: selected,
+            skinTrialLevel: Number.isSafeInteger(d.skinTrialLevel) && d.skinTrialLevel >= 0 && !claimedGemLevels.includes(d.skinTrialLevel) ? d.skinTrialLevel : null,
             shieldCount: (typeof d.shieldCount === 'number' && d.shieldCount >= 0) ? Math.min(9, Math.floor(d.shieldCount)) : 0
         };
     },
 
+    get progressStorageKey() {
+        return this.localOnly ? this.STORAGE_KEY + '_offline' : this.STORAGE_KEY;
+    },
+
     getLocalProgress() {
         try {
-            const raw = localStorage.getItem(this.STORAGE_KEY);
+            const raw = localStorage.getItem(this.progressStorageKey)
+                ?? (this.localOnly ? localStorage.getItem(this.STORAGE_KEY) : null);
             if (!raw) return this._defaultProgress();
             return this._normalizeProgress(JSON.parse(raw));
         } catch (e) {
@@ -107,6 +118,7 @@ const YandexManager = {
         ]));
 
         const payload = this._normalizeProgress({
+            updatedAt: Math.max(Date.now(), currentLocal.updatedAt + 1),
             unlockedLevel: resetLevels ? 0 : Math.max(currentLocal.unlockedLevel, unlockedLevel),
             cleanLevels: resetLevels ? [] : [...currentLocal.cleanLevels, ...(Array.isArray(cleanLevels) ? cleanLevels : [])],
             levelsResetAt,
@@ -114,17 +126,18 @@ const YandexManager = {
             claimedGemLevels,
             claimedGemLevelsResetAt: levelsResetAt,
             ownedSkins: mergedSkins,
+            skinTrialLevel: resetLevels ? null : (Object.hasOwn(ext, 'skinTrialLevel') ? ext.skinTrialLevel : currentLocal.skinTrialLevel),
             selectedSkin: typeof ext.selectedSkin === 'string' ? ext.selectedSkin : currentLocal.selectedSkin,
             shieldCount: typeof ext.shieldCount === 'number' ? ext.shieldCount : currentLocal.shieldCount
         });
 
         try {
-            localStorage.setItem(this.STORAGE_KEY, JSON.stringify(payload));
+            localStorage.setItem(this.progressStorageKey, JSON.stringify(payload));
         } catch (e) {
             console.warn('Не удалось сохранить прогресс в localStorage:', e);
         }
 
-        this._saveCloudProgress(payload);
+        if (this.cloudSynced && !this.localOnly) this._saveCloudProgress(payload);
         return payload;
     },
 
@@ -142,71 +155,63 @@ const YandexManager = {
     },
 
     _saveCloudProgress(progress) {
-        this._queueCloudProgress(player => {
-            if (typeof player.setData === 'function') return player.setData(progress);
-        });
+        this._queueCloudProgress(player => player.setData(progress));
     },
 
-    loadProgress(callback) {
-        if (callback) callback(this.getLocalProgress());
-
-        this._queueCloudProgress(async player => {
-            if (typeof player.getData !== 'function') return;
-            const cloud = this._normalizeProgress(await player.getData(Object.keys(this._defaultProgress())));
-            const local = this.getLocalProgress();
-            // После сброса учитываем только уровни из копии с последним сбросом.
-            const levelsResetAt = Math.max(local.levelsResetAt, cloud.levelsResetAt);
-            const localLevels = local.levelsResetAt === levelsResetAt ? local : this._defaultProgress();
-            const cloudLevels = cloud.levelsResetAt === levelsResetAt ? cloud : this._defaultProgress();
-
-            const merged = this._normalizeProgress({
-                unlockedLevel: Math.max(localLevels.unlockedLevel, cloudLevels.unlockedLevel),
-                cleanLevels: [...localLevels.cleanLevels, ...cloudLevels.cleanLevels],
-                levelsResetAt,
-                gemsBalance: Math.max(local.gemsBalance, cloud.gemsBalance),
-                claimedGemLevels: [...localLevels.claimedGemLevels, ...cloudLevels.claimedGemLevels],
-                claimedGemLevelsResetAt: levelsResetAt,
-                ownedSkins: [...local.ownedSkins, ...cloud.ownedSkins],
-                selectedSkin: local.selectedSkin,
-                shieldCount: Math.max(local.shieldCount, cloud.shieldCount)
-            });
-
-            if (JSON.stringify(merged) !== JSON.stringify(local)) {
-                try {
-                    localStorage.setItem(this.STORAGE_KEY, JSON.stringify(merged));
-                } catch (e) {}
-                if (callback) callback(merged);
-            }
-            if (local.levelsResetAt > cloud.levelsResetAt) this._saveCloudProgress(merged);
-        });
-    },
-
-    // 1. Инициализация SDK (без преждевременного LoadingAPI.ready())
-    init(onReadyCallback) {
-        if (typeof YaGames !== 'undefined') {
-            YaGames.init().then(_ysdk => {
-                this.ysdk = _ysdk;
-                this.isInitialized = true;
-                window.ysdk = _ysdk;
-
-                console.log('✅ Yandex Games SDK успешно инициализирован');
-                this._trySendLoadingReady();
-                if (this.isGameplayActive && !this.isAdOpen) {
-                    try {
-                        if (this.ysdk.features && this.ysdk.features.GameplayAPI) {
-                            this.ysdk.features.GameplayAPI.start();
-                        }
-                    } catch (e) {}
-                }
-                if (onReadyCallback) onReadyCallback(this.ysdk);
-            }).catch(err => {
-                console.warn('⚠️ Ошибка инициализации Yandex SDK:', err);
-                if (onReadyCallback) onReadyCallback(null);
-            });
-        } else {
-            console.log('ℹ️ Локальный запуск без YaGames SDK');
-            if (onReadyCallback) onReadyCallback(null);
+    async _withStartupTimeout(promise) {
+        let timeout;
+        try {
+            return await Promise.race([
+                promise,
+                new Promise((_, reject) => {
+                    timeout = setTimeout(() => reject(new Error('Progress startup timeout')), 8000);
+                })
+            ]);
+        } finally {
+            clearTimeout(timeout);
         }
+    },
+
+    async loadProgress() {
+        if (!this.ysdk || this.localOnly) return this.getLocalProgress();
+
+        const remote = await this._withStartupTimeout((async () => {
+            const player = await this.ysdk.getPlayer({ scopes: false });
+            return player.getData(Object.keys(this._defaultProgress()));
+        })());
+        const local = this.getLocalProgress();
+        const cloud = this._normalizeProgress(remote);
+        const hasCloudSave = remote && Object.keys(this._defaultProgress()).some(key => Object.hasOwn(remote, key));
+        const economy = hasCloudSave && cloud.updatedAt >= local.updatedAt ? cloud : local;
+        const levelsResetAt = Math.max(local.levelsResetAt, cloud.levelsResetAt);
+        const localLevels = local.levelsResetAt === levelsResetAt ? local : this._defaultProgress();
+        const cloudLevels = cloud.levelsResetAt === levelsResetAt ? cloud : this._defaultProgress();
+
+        const merged = this._normalizeProgress({
+            ...economy,
+            updatedAt: economy.updatedAt || Date.now(),
+            unlockedLevel: Math.max(localLevels.unlockedLevel, cloudLevels.unlockedLevel),
+            cleanLevels: [...localLevels.cleanLevels, ...cloudLevels.cleanLevels],
+            levelsResetAt,
+            claimedGemLevels: economy.levelsResetAt === levelsResetAt ? economy.claimedGemLevels : [],
+            claimedGemLevelsResetAt: levelsResetAt,
+            skinTrialLevel: economy.levelsResetAt === levelsResetAt ? economy.skinTrialLevel : null
+        });
+
+        try {
+            localStorage.setItem(this.progressStorageKey, JSON.stringify(merged));
+        } catch (e) {}
+        this.cloudSynced = true;
+        if (!hasCloudSave || JSON.stringify(merged) !== JSON.stringify(cloud)) this._saveCloudProgress(merged);
+        return merged;
+    },
+
+    async init() {
+        if (this.isInitialized || typeof YaGames === 'undefined') return;
+        this.ysdk = await this._withStartupTimeout(YaGames.init());
+        window.ysdk = this.ysdk;
+        this.isInitialized = true;
+        this._trySendLoadingReady();
     },
 
     // Вызывается из game.js, когда уровень, канвас и первый кадр полностью готовы
@@ -295,11 +300,13 @@ const YandexManager = {
                 this.ysdk.adv.showRewardedVideo({
                     callbacks: {
                         onOpen: () => {
+                            if (closed) return;
                             this.gameplayStop();
                             if (window.sounds) window.sounds.setAdMuted(true);
                             if (callbacks.onOpen) callbacks.onOpen();
                         },
                         onRewarded: () => {
+                            if (closed || rewarded) return;
                             rewarded = true;
                             if (callbacks.onRewarded) callbacks.onRewarded();
                         },

@@ -7,7 +7,7 @@
     <!-- Яндекс Игры SDK (по стандарту платформы /sdk.js с онлайн-резервом) -->
     <script src="/sdk.js" onerror="this.onerror=null;this.src='https://sdk.games.s3.yandex.net/sdk.js';"></script>
     <!-- Стили -->
-    <link rel="stylesheet" href="frontend/css/style.css?v=102">
+    <link rel="stylesheet" href="frontend/css/style.css?v=115">
 </head>
 <body>
 
@@ -19,6 +19,16 @@
 </div>
 
 <div id="game-area">
+<dialog class="modal-card progress-loading" id="progress-loading" aria-labelledby="progress-loading-message">
+    <p class="modal-title" id="progress-loading-message" role="status">Загружаем сохранение…</p>
+    <div id="progress-loading-actions" hidden>
+        <div class="modal-buttons">
+            <button type="button" class="modal-btn" id="progress-retry">Повторить загрузку</button>
+            <button type="button" class="modal-btn secondary-btn" id="progress-local">Играть локально</button>
+        </div>
+        <p class="modal-subtitle">Локальная игра использует отдельное сохранение.</p>
+    </div>
+</dialog>
 <!-- Модальное окно победы -->
 <div id="victory-modal">
     <div class="modal-card">
@@ -54,9 +64,9 @@
     </div>
 </div>
 
-<dialog class="modal-card skin-trial-confirm" id="skinTrialConfirm" aria-labelledby="skinTrialConfirmTitle" aria-describedby="skinTrialConfirmNote">
+<dialog class="modal-card skin-trial-confirm" id="skinTrialConfirm" aria-labelledby="skinTrialConfirmTitle">
+    <canvas class="skin-trial-portrait" id="skinTrialConfirmPreview" width="132" height="132" aria-hidden="true"></canvas>
     <h2 class="modal-title" id="skinTrialConfirmTitle"></h2>
-    <p class="modal-subtitle" id="skinTrialConfirmNote">Проба бесплатная. Победа на следующем уровне засчитывается как обычно.</p>
     <div class="modal-buttons">
         <button type="button" class="modal-btn" id="confirmTrySkinBtn" autofocus>Попробовать бесплатно</button>
         <button type="button" class="modal-btn secondary-btn" id="confirmSkipSkinBtn">Продолжить без пробы</button>
@@ -66,13 +76,52 @@
 <!-- Модальное окно поимки надзирателем -->
 <div id="caught-modal">
     <div class="modal-card caught-card">
-        <div class="modal-icon">🚨</div>
-        <div class="modal-title" style="color: #f87171;">Вас поймали!</div>
-        <div class="modal-subtitle">Надзиратель заметил вас в лабиринте!</div>
+        <div class="caught-emblem" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/>
+                <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>
+                <line x1="12" y1="2.5" x2="12" y2="4.2"/>
+                <line x1="12" y1="19.8" x2="12" y2="21.5"/>
+            </svg>
+        </div>
+        <div class="modal-title caught-title">Вас поймали!</div>
+        <div class="caught-subtitle-pill">
+            <span class="caught-dot" aria-hidden="true"></span>
+            <span>Надзиратель заметил вас в лабиринте</span>
+        </div>
         
-        <div class="modal-buttons">
-            <button class="modal-btn reward-btn" id="continueInvisBtn">▶ 🎬 Продолжить (Невидимость 5 сек)</button>
-            <button class="modal-btn secondary-btn" id="restartFromCaughtBtn">🔄 Начать уровень заново</button>
+        <div class="modal-buttons caught-actions">
+            <button type="button" class="modal-btn reward-btn caught-continue-btn" id="continueInvisBtn">
+                <span class="caught-ad-icon" aria-hidden="true">
+                    <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="2.5" y="4.5" width="19" height="15" rx="3.5"/>
+                        <polygon points="10,8.5 16,12 10,15.5" fill="currentColor" stroke="none"/>
+                    </svg>
+                </span>
+                <span class="caught-continue-copy">
+                    <span class="caught-continue-top">
+                        <span id="continueInvisLabel">Продолжить</span>
+                        <span class="caught-perk-tag">5 с</span>
+                    </span>
+                    <span class="caught-ad-hint">За просмотр рекламы</span>
+                </span>
+            </button>
+            <div class="caught-bottom-row">
+                <button type="button" class="modal-btn secondary-btn caught-row-btn" id="restartFromCaughtBtn">
+                    <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 10a8 8 0 1 1 .8 6.3M4 4.5V10h5.5"/>
+                    </svg>
+                    <span>Заново</span>
+                </button>
+                <button type="button" class="modal-btn secondary-btn caught-row-btn caught-shop-btn" id="caughtShopBtn">
+                    <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/>
+                        <line x1="3" y1="6" x2="21" y2="6"/>
+                        <path d="M16 10a4 4 0 01-8 0"/>
+                    </svg>
+                    <span>Магазин</span>
+                </button>
+            </div>
         </div>
     </div>
 </div>
@@ -186,6 +235,17 @@
         </div>
         <div class="skins-section-title">Герои</div>
         <div class="skins-grid" id="skinsGrid"></div>
+        <template id="shopRewardTemplate">
+            <div class="skin-card has-perk shop-reward-card">
+                <div class="shop-reward-content">
+                    <div class="shop-reward-icon" aria-hidden="true">💎</div>
+                    <div class="skin-name shop-reward-amount"></div>
+                    <div class="shop-reward-unit">кристаллов</div>
+                </div>
+                <div class="skin-cond shop-reward-status" role="status"></div>
+                <button type="button" class="modal-btn skin-action-btn">Смотреть рекламу</button>
+            </div>
+        </template>
     </div>
 </div>
 
@@ -315,10 +375,10 @@
 </aside>
 
 <!-- Модули скриптов: Яндекс SDK -> Звуки -> Уровни -> Игровой процесс -->
-<script src="frontend/js/yandex.js?v=102"></script>
-<script src="frontend/js/sound.js?v=102"></script>
-<script src="frontend/js/levels.js?v=102"></script>
-<script src="frontend/js/game.js?v=102"></script>
+<script src="frontend/js/yandex.js?v=115"></script>
+<script src="frontend/js/sound.js?v=115"></script>
+<script src="frontend/js/levels.js?v=115"></script>
+<script src="frontend/js/game.js?v=115"></script>
 
 </body>
 </html>
